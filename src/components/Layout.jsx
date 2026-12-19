@@ -12,9 +12,9 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
+import Avatar from './Avatar'
 import {
   getDisplayName,
-  getInitials,
   getRoleBadgeClass,
   ROLE_LABELS,
 } from '../utils/format'
@@ -125,9 +125,7 @@ export default function Layout() {
                   to="/profile"
                   className="flex items-center gap-2.5 rounded-md border border-[#1F2A5F]/15 bg-[#FFFDF8] px-3 py-1.5 hover:border-[#6396D8] transition-colors"
                 >
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#1F2A5F] text-[11px] font-semibold text-[#F6EED8]">
-                    {getInitials(profile)}
-                  </span>
+                  <Avatar profile={profile} size="sm" />
                   <div className="flex items-center gap-2 leading-tight">
                     <span className="block max-w-[130px] truncate text-xs font-semibold text-[#1F2A5F]">
                       {getDisplayName(profile)}
@@ -219,6 +217,7 @@ export default function Layout() {
               {user ? (
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-xs">
+                    <Avatar profile={profile} size="sm" />
                     <p className="font-semibold text-[#1F2A5F]">{getDisplayName(profile)}</p>
                     <span
                       className={`rounded-sm px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${getRoleBadgeClass(role)}`}
@@ -317,7 +316,7 @@ export default function Layout() {
               <ul className="mt-3 space-y-2 text-sm text-[#1F2A5F]/80">
                 <li>
                   <a
-                    href="https://instagram.com/solaceandchapterclub"
+                    href="https://instagram.com/solacechapterclub"
                     target="_blank"
                     rel="noreferrer"
                     className="hover:text-[#6396D8] transition-colors"

@@ -19,11 +19,15 @@ import { useToast } from '../context/ToastContext'
 import { deleteBook, getBooks, updateBook } from '../services/books'
 import { deleteReview, getRecentReviews } from '../services/reviews'
 import { createEvent, deleteEvent, getAllEvents, updateEvent } from '../services/events'
+import { getEventRsvpsMap } from '../services/eventRsvps'
 import { getAllProfiles, updateUserRole } from '../services/profiles'
+import Avatar from '../components/Avatar'
 import BookFormModal from '../components/BookFormModal'
 import StarRating from '../components/StarRating'
 import LoadingState from '../components/LoadingState'
 import EmptyState from '../components/EmptyState'
+import EventRsvpControls from '../components/EventRsvpControls'
+import MemberLink from '../components/MemberLink'
 import {
   formatIndonesianDate,
   getDisplayName,
@@ -52,6 +56,7 @@ export default function AdminPage() {
   const [books, setBooks] = useState([])
   const [reviews, setReviews] = useState([])
   const [events, setEvents] = useState([])
+  const [eventRsvps, setEventRsvps] = useState({})
   const [profiles, setProfiles] = useState([])
 
   // Search filter for books
@@ -82,18 +87,37 @@ export default function AdminPage() {
         tasks.push(getAllProfiles())
       }
       const results = await Promise.all(tasks)
+      const eventsList = results[2] || []
       setBooks(results[0] || [])
       setReviews(results[1] || [])
-      setEvents(results[2] || [])
+      setEvents(eventsList)
       if (isAdmin) {
         setProfiles(results[3] || [])
+      }
+      if (eventsList.length > 0) {
+        try {
+          const rsvpsMap = await getEventRsvpsMap(
+            eventsList.map((e) => e.id),
+            user?.id || null
+          )
+          setEventRsvps(rsvpsMap)
+        } catch {
+          // Non-fatal if RSVP table read fails
+        }
       }
     } catch (err) {
       toast.error(err.message || 'Gagal memuat data panel moderasi.')
     } finally {
       setLoading(false)
     }
-  }, [isAdmin, isSupabaseConfigured, toast])
+  }, [isAdmin, isSupabaseConfigured, toast, user?.id])
+
+  const handleRsvpChange = (eventId, refreshedSummary) => {
+    setEventRsvps((prev) => ({
+      ...prev,
+      [eventId]: refreshedSummary,
+    }))
+  }
 
   useEffect(() => {
     loadModerationData()
@@ -460,12 +484,14 @@ export default function AdminPage() {
                             </Link>
                             <StarRating value={review.rating} size="sm" />
                           </div>
-                          <p className="mt-1 text-xs text-[#1F2A5F]/65">
-                            Oleh{' '}
-                            <strong className="text-[#1F2A5F]">
-                              {getDisplayName(review.profile)}
-                            </strong>{' '}
-                            · {formatIndonesianDate(review.created_at)}
+                          <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[#1F2A5F]/65">
+                            <Avatar profile={review.profile} size="xs" variant="havelock" />
+                            <span>Oleh</span>
+                            <MemberLink
+                              profile={review.profile}
+                              className="font-semibold text-[#1F2A5F]"
+                            />
+                            <span>· {formatIndonesianDate(review.created_at)}</span>
                           </p>
                           <p className="mt-2.5 text-sm leading-relaxed text-[#1F2A5F]/85">
                             {review.content || '(Tanpa teks ulasan)'}
@@ -573,17 +599,25 @@ export default function AdminPage() {
                             )}
                           </div>
 
-                          {ev.registration_url && (
-                            <a
-                              href={normalizeExternalUrl(ev.registration_url)}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-[#1F2A5F] underline decoration-[#6396D8] underline-offset-4 hover:text-[#6396D8]"
-                            >
-                              Tautan Pendaftaran
-                              <ExternalLink className="h-3 w-3" />
-                            </a>
-                          )}
+                          <div>
+                            <EventRsvpControls
+                              eventId={ev.id}
+                              summary={eventRsvps[ev.id]}
+                              onChange={handleRsvpChange}
+                              compact
+                            />
+                            {ev.registration_url && (
+                              <a
+                                href={normalizeExternalUrl(ev.registration_url)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#1F2A5F] underline decoration-[#6396D8] underline-offset-4 hover:text-[#6396D8]"
+                              >
+                                Tautan Pendaftaran
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
+                            )}
+                          </div>
                         </article>
                       )
                     })}
@@ -619,24 +653,29 @@ export default function AdminPage() {
                           return (
                             <tr key={member.id} className="hover:bg-[#F6EED8]/40">
                               <td className="px-4 py-3">
-                                <p className="font-semibold text-[#1F2A5F]">
-                                  {getDisplayName(member)}
-                                  {member.id === user?.id && (
-                                    <span className="ml-2 rounded-sm bg-[#6396D8]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#1F2A5F]">
-                                      Kamu
-                                    </span>
-                                  )}
-                                </p>
-                                {member.substack_url && (
-                                  <a
-                                    href={normalizeExternalUrl(member.substack_url)}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="text-xs font-medium text-[#7A5C9C] hover:text-[#6396D8] hover:underline"
-                                  >
-                                    Substack
-                                  </a>
-                                )}
+                                <div className="flex items-center gap-2.5">
+                                  <Avatar profile={member} size="sm" />
+                                  <div>
+                                    <p className="font-semibold text-[#1F2A5F]">
+                                      <MemberLink profile={member} />
+                                      {member.id === user?.id && (
+                                        <span className="ml-2 rounded-sm bg-[#6396D8]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#1F2A5F]">
+                                          Kamu
+                                        </span>
+                                      )}
+                                    </p>
+                                    {member.substack_url && (
+                                      <a
+                                        href={normalizeExternalUrl(member.substack_url)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="text-xs font-medium text-[#7A5C9C] hover:text-[#6396D8] hover:underline"
+                                      >
+                                        Substack
+                                      </a>
+                                    )}
+                                  </div>
+                                </div>
                               </td>
                               <td className="px-4 py-3 text-xs text-[#1F2A5F]/75">
                                 {member.username ? `@${member.username}` : '-'}

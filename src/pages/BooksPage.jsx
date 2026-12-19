@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Search, Plus, BookOpen, Users, CheckCircle2, SlidersHorizontal } from 'lucide-react'
+import {
+  Search,
+  Plus,
+  BookOpen,
+  Users,
+  CheckCircle2,
+  SlidersHorizontal,
+  ArrowUpDown,
+} from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
-import { createBook, getBookGenres, getBooks } from '../services/books'
+import { createBook, getBookGenres, getBooks, sortBooks } from '../services/books'
 import BookCover from '../components/BookCover'
 import StarRating from '../components/StarRating'
 import BookFormModal from '../components/BookFormModal'
@@ -19,6 +27,7 @@ export default function BooksPage() {
   const [genres, setGenres] = useState([])
   const [selectedGenre, setSelectedGenre] = useState('Semua')
   const [searchQuery, setSearchQuery] = useState('')
+  const [sortBy, setSortBy] = useState('newest')
   const [loading, setLoading] = useState(true)
 
   const [modalOpen, setModalOpen] = useState(false)
@@ -47,7 +56,7 @@ export default function BooksPage() {
 
   const filteredBooks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    return books.filter((book) => {
+    const filtered = books.filter((book) => {
       const matchesGenre =
         selectedGenre === 'Semua' ||
         (book.genre || '').toLowerCase() === selectedGenre.toLowerCase()
@@ -57,7 +66,8 @@ export default function BooksPage() {
         book.author.toLowerCase().includes(q)
       return matchesGenre && matchesQuery
     })
-  }, [books, selectedGenre, searchQuery])
+    return sortBooks(filtered, sortBy)
+  }, [books, selectedGenre, searchQuery, sortBy])
 
   const handleOpenAdd = () => {
     if (!user) {
@@ -126,11 +136,27 @@ export default function BooksPage() {
             />
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-[#1F2A5F]/75 sm:shrink-0">
-            <SlidersHorizontal className="h-3.5 w-3.5 text-[#7A5C9C]" />
-            <span>
-              Menampilkan <strong className="text-[#1F2A5F]">{filteredBooks.length}</strong> judul
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-3 sm:shrink-0">
+            <div className="relative flex items-center">
+              <ArrowUpDown className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[#7A5C9C]" />
+              <select
+                aria-label="Urutkan katalog buku"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="rounded-md border border-[#1F2A5F]/20 bg-[#FFFDF8] py-2.5 pl-8 pr-8 text-xs font-semibold text-[#1F2A5F] focus:border-[#6396D8] focus:ring-2 focus:ring-[#6396D8]/25 focus:outline-none cursor-pointer"
+              >
+                <option value="newest">Urutkan: Terbaru</option>
+                <option value="highest_rating">Urutkan: Rating Tertinggi</option>
+                <option value="most_read">Urutkan: Paling Banyak Dibaca</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-2 text-xs text-[#1F2A5F]/75">
+              <SlidersHorizontal className="h-3.5 w-3.5 text-[#7A5C9C]" />
+              <span>
+                Menampilkan <strong className="text-[#1F2A5F]">{filteredBooks.length}</strong> judul
+              </span>
+            </div>
           </div>
         </div>
 
@@ -185,6 +211,7 @@ export default function BooksPage() {
                   onClick={() => {
                     setSearchQuery('')
                     setSelectedGenre('Semua')
+                    setSortBy('newest')
                   }}
                   className="rounded-md border border-[#1F2A5F]/20 bg-[#FFFDF8] px-4 py-2 text-xs font-semibold text-[#1F2A5F] hover:border-[#6396D8] cursor-pointer"
                 >

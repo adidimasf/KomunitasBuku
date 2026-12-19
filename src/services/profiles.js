@@ -1,4 +1,5 @@
 import { supabase, assertSupabaseConfigured } from '../lib/supabase'
+import { compressAvatarImage } from '../utils/image'
 
 export async function getProfileById(userId) {
   assertSupabaseConfigured()
@@ -6,6 +7,21 @@ export async function getProfileById(userId) {
     .from('profiles')
     .select('id, username, full_name, avatar_url, role, substack_url, created_at')
     .eq('id', userId)
+    .maybeSingle()
+
+  if (error) throw error
+  return data
+}
+
+export async function getProfileByUsername(username) {
+  assertSupabaseConfigured()
+  const cleanUsername = username?.trim()
+  if (!cleanUsername) return null
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('id, username, full_name, avatar_url, role, substack_url, created_at')
+    .ilike('username', cleanUsername)
     .maybeSingle()
 
   if (error) throw error
@@ -70,6 +86,92 @@ export async function updateOwnProfile(userId, { full_name, username, substack_u
       username: cleanUsername,
       substack_url: cleanSubstack,
     })
+    .eq('id', userId)
+    .select('id, username, full_name, avatar_url, role, substack_url, created_at')
+    .single()
+
+  if (error) throw error
+  return data
+}
+
+export async function uploadAvatar(userId, file, cropArea = null, oldAvatarUrl = null) {
+  assertSupabaseConfigured()
+  if (!userId) {
+    throw new Error('Sesi pengguna tidak ditemukan. Silakan masuk kembali.')
+  }
+
+  const { blob, ext, contentType } = await compressAvatarImage(file, cropArea)
+  const filePath = `${userId}/avatar-${Date.now()}.${ext}`
+
+  const { error: uploadError } = await supabase.storage
+    .from('avatars')
+    .upload(filePath, blob, {
+      contentType,
+      cacheControl: '3600',
+      upsert: false,
+    })
+
+  if (uploadError) throw uploadError
+
+  const {
+    data: { publicUrl },
+  } = supabase.storage.from('avatars').getPublicUrl(filePath)
+
+  const { data, error: updateError } = await supabase
+    .from('profiles')
+    .update({ avatar_url: publicUrl })
+    .eq('id', userId)
+    .select('id, username, full_name, avatar_url, role, substack_url, created_at')
+    .single()
+
+  if (updateError) throw updateError
+
+  // Best-effort cleanup of previous avatar stored in the Supabase 'avatars' bucket
+  const oldStoragePath = extractAvatarStoragePath(oldAvatarUrl)
+  if (oldStoragePath && oldStoragePath !== filePath) {
+    try {
+      await supabase.storage.from('avatars').remove([oldStoragePath])
+    } catch {
+      // Silently ignore cleanup failure so the successful upload is never affected
+    }
+  }
+
+  return data
+}
+
+function extractAvatarStoragePath(avatarUrl) {
+  if (!avatarUrl || typeof avatarUrl !== 'string') return null
+  try {
+    const parsed = new URL(avatarUrl)
+    const marker = '/object/public/avatars/'
+    const idx = parsed.pathname.indexOf(marker)
+    if (idx === -1) return null
+    const rawPath = parsed.pathname.slice(idx + marker.length)
+    return rawPath ? decodeURIComponent(rawPath) : null
+  } catch {
+    return null
+  }
+}
+
+export async function removeAvatar(userId, avatarUrl = null) {
+  assertSupabaseConfigured()
+  if (!userId) {
+    throw new Error('Sesi pengguna tidak ditemukan. Silakan masuk kembali.')
+  }
+
+  const storagePath = extractAvatarStoragePath(avatarUrl)
+  if (storagePath) {
+    try {
+      await supabase.storage.from('avatars').remove([storagePath])
+    } catch {
+      // Ignore storage removal errors (e.g., external OAuth URL or bucket policy)
+      // and proceed to clear avatar_url on the profile.
+    }
+  }
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .update({ avatar_url: null })
     .eq('id', userId)
     .select('id, username, full_name, avatar_url, role, substack_url, created_at')
     .single()

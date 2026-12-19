@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Bookmark,
@@ -8,22 +8,28 @@ import {
   Save,
   ExternalLink,
   Feather,
+  Camera,
+  Loader2,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
-import { updateOwnProfile } from '../services/profiles'
+import { removeAvatar, updateOwnProfile, uploadAvatar } from '../services/profiles'
 import {
   deleteReadingLogById,
   getUserReadingLogs,
+  updateReadingProgress,
   upsertReadingLog,
 } from '../services/readingLogs'
+import Avatar from '../components/Avatar'
+import AvatarCropModal from '../components/AvatarCropModal'
 import BookCover from '../components/BookCover'
 import EmptyState from '../components/EmptyState'
 import LoadingState from '../components/LoadingState'
+import ReadingProgressEditor from '../components/ReadingProgressEditor'
+import { validateAvatarFile } from '../utils/image'
 import {
   formatRelativeTime,
   getDisplayName,
-  getInitials,
   getRoleBadgeClass,
   getStatusBadgeClass,
   normalizeExternalUrl,
@@ -64,11 +70,26 @@ export default function ProfilePage() {
   const [username, setUsername] = useState('')
   const [substackUrl, setSubstackUrl] = useState('')
   const [savingProfile, setSavingProfile] = useState(false)
+  const [uploadingAvatar, setUploadingAvatar] = useState(false)
+  const [removingAvatar, setRemovingAvatar] = useState(false)
+  const [confirmingRemoveAvatar, setConfirmingRemoveAvatar] = useState(false)
+  const [cropFile, setCropFile] = useState(null)
+  const [cropImageUrl, setCropImageUrl] = useState(null)
+  const fileInputRef = useRef(null)
+
+  const avatarBusy = uploadingAvatar || removingAvatar
+
+  useEffect(() => {
+    return () => {
+      if (cropImageUrl) URL.revokeObjectURL(cropImageUrl)
+    }
+  }, [cropImageUrl])
 
   const [logs, setLogs] = useState([])
   const [loadingLogs, setLoadingLogs] = useState(true)
   const [activeTab, setActiveTab] = useState('reading')
   const [busyLogId, setBusyLogId] = useState(null)
+  const [savingProgressId, setSavingProgressId] = useState(null)
 
   useEffect(() => {
     if (profile) {
@@ -130,6 +151,75 @@ export default function ProfilePage() {
     }
   }
 
+  const handleCloseCropModal = useCallback(() => {
+    if (cropImageUrl) {
+      URL.revokeObjectURL(cropImageUrl)
+    }
+    setCropImageUrl(null)
+    setCropFile(null)
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ''
+    }
+  }, [cropImageUrl])
+
+  const handleAvatarFileChange = (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file || !user) return
+
+    try {
+      validateAvatarFile(file)
+    } catch (err) {
+      toast.error(err.message || 'Format foto tidak didukung.')
+      return
+    }
+
+    if (cropImageUrl) {
+      URL.revokeObjectURL(cropImageUrl)
+    }
+
+    const preview = URL.createObjectURL(file)
+    setConfirmingRemoveAvatar(false)
+    setCropFile(file)
+    setCropImageUrl(preview)
+  }
+
+  const handleCropImageError = useCallback(() => {
+    setUploadingAvatar(false)
+    handleCloseCropModal()
+    toast.error('Foto ini belum bisa dibaca. Coba pilih foto lain (JPG atau PNG).')
+  }, [handleCloseCropModal, toast])
+
+  const handleConfirmAvatarCrop = async (cropArea) => {
+    if (!user || !cropFile) return
+    setUploadingAvatar(true)
+    try {
+      await uploadAvatar(user.id, cropFile, cropArea, profile?.avatar_url)
+      await refreshProfile()
+      handleCloseCropModal()
+      toast.success('Foto profil berhasil diperbarui.')
+    } catch (err) {
+      toast.error(err.message || 'Gagal mengunggah foto profil.')
+    } finally {
+      setUploadingAvatar(false)
+    }
+  }
+
+  const handleRemoveAvatar = async () => {
+    if (!user || !profile?.avatar_url) return
+    setRemovingAvatar(true)
+    try {
+      await removeAvatar(user.id, profile.avatar_url)
+      await refreshProfile()
+      setConfirmingRemoveAvatar(false)
+      toast.success('Foto profil berhasil dihapus.')
+    } catch (err) {
+      toast.error(err.message || 'Gagal menghapus foto profil.')
+    } finally {
+      setRemovingAvatar(false)
+    }
+  }
+
   const handleQuickStatusChange = async (log, nextStatus) => {
     if (log.status === nextStatus) return
     setBusyLogId(log.id)
@@ -167,6 +257,36 @@ export default function ProfilePage() {
     }
   }
 
+  const handleSaveProgress = async (log, { current_page, total_pages }) => {
+    if (!user) return
+    setSavingProgressId(log.id)
+    try {
+      const updated = await updateReadingProgress({
+        user_id: user.id,
+        book_id: log.book_id,
+        current_page,
+        total_pages,
+      })
+      setLogs((prev) =>
+        prev.map((item) =>
+          item.id === log.id
+            ? {
+                ...item,
+                current_page: updated.current_page,
+                total_pages: updated.total_pages,
+                updated_at: updated.updated_at,
+              }
+            : item
+        )
+      )
+      toast.success('Progres halaman berhasil disimpan.')
+    } catch (err) {
+      toast.error(err.message || 'Gagal menyimpan progres halaman.')
+    } finally {
+      setSavingProgressId(null)
+    }
+  }
+
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
       <div className="border-b border-[#1F2A5F]/15 pb-6">
@@ -183,9 +303,12 @@ export default function ProfilePage() {
         <aside className="lg:col-span-4">
           <div className="zine-card rounded-md p-5 sm:p-6">
             <div className="flex items-center gap-3.5 border-b border-[#1F2A5F]/12 pb-5">
-              <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-[#1F2A5F] text-lg font-bold text-[#F6EED8]">
-                {getInitials(profile)}
-              </div>
+              <Avatar
+                profile={profile}
+                name={getDisplayName(profile)}
+                size="lg"
+                previewable={!avatarBusy}
+              />
               <div className="min-w-0">
                 <h2 className="truncate text-lg font-bold text-[#1F2A5F]">
                   {getDisplayName(profile)}
@@ -193,11 +316,21 @@ export default function ProfilePage() {
                 <p className="truncate text-xs text-[#1F2A5F]/65">
                   {profile?.username ? `@${profile.username}` : user?.email}
                 </p>
-                <span
-                  className={`mt-1.5 inline-block rounded-sm px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${getRoleBadgeClass(role)}`}
-                >
-                  {ROLE_LABELS[role] || 'Anggota'}
-                </span>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                  <span
+                    className={`inline-block rounded-sm px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${getRoleBadgeClass(role)}`}
+                  >
+                    {ROLE_LABELS[role] || 'Anggota'}
+                  </span>
+                  {profile?.username && (
+                    <Link
+                      to={`/member/${encodeURIComponent(profile.username)}`}
+                      className="text-[11px] font-semibold text-[#6396D8] hover:underline"
+                    >
+                      Lihat profil publik →
+                    </Link>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -226,6 +359,89 @@ export default function ProfilePage() {
               <h3 className="text-xs font-bold uppercase tracking-[0.16em] text-[#7A5C9C]">
                 Edit Profil Anggota
               </h3>
+
+              {/* Avatar Preview & Upload */}
+              <div className="flex items-center gap-4 py-1">
+                <div className="relative shrink-0">
+                  <Avatar
+                    profile={profile}
+                    name={getDisplayName(profile)}
+                    size="xl"
+                    previewable={!avatarBusy}
+                    className={avatarBusy ? 'opacity-70 transition-opacity' : ''}
+                  />
+
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={handleAvatarFileChange}
+                    className="sr-only"
+                    aria-label="Pilih foto profil"
+                  />
+
+                  <button
+                    type="button"
+                    disabled={avatarBusy}
+                    onClick={() => fileInputRef.current?.click()}
+                    title="Ganti foto profil"
+                    aria-label="Ganti foto profil"
+                    className="absolute bottom-0 right-0 inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#1F2A5F] text-[#F6EED8] ring-2 ring-[#FFFDF8] shadow-xs transition-colors hover:bg-[#6396D8] hover:text-[#FFFDF8] focus:outline-none focus:ring-2 focus:ring-[#6396D8] cursor-pointer disabled:cursor-not-allowed disabled:opacity-75"
+                  >
+                    {uploadingAvatar ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Camera className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </div>
+
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="text-xs leading-relaxed text-[#1F2A5F]/70">
+                    Pilih foto favoritmu.
+                  </p>
+
+                  {profile?.avatar_url && (
+                    confirmingRemoveAvatar || removingAvatar ? (
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="text-[#1F2A5F]/75">Yakin hapus?</span>
+                        <button
+                          type="button"
+                          disabled={avatarBusy}
+                          onClick={handleRemoveAvatar}
+                          className="inline-flex items-center gap-1 font-semibold text-[#9E2A3B] hover:underline cursor-pointer disabled:opacity-50"
+                        >
+                          {removingAvatar ? (
+                            <>
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                              Menghapus...
+                            </>
+                          ) : (
+                            'Ya'
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={avatarBusy}
+                          onClick={() => setConfirmingRemoveAvatar(false)}
+                          className="font-medium text-[#4A5480] hover:text-[#1F2A5F] cursor-pointer disabled:opacity-50"
+                        >
+                          Batal
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={avatarBusy}
+                        onClick={() => setConfirmingRemoveAvatar(true)}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[#4A5480] transition-colors hover:text-[#9E2A3B] cursor-pointer disabled:opacity-50"
+                      >
+                        Hapus foto
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
 
               <div>
                 <label
@@ -361,67 +577,79 @@ export default function ProfilePage() {
                   return (
                     <article
                       key={log.id}
-                      className="zine-card flex flex-col gap-4 rounded-md p-4 sm:flex-row sm:items-center hover:border-[#6396D8]/70 transition-colors"
+                      className="zine-card rounded-md p-4 hover:border-[#6396D8]/70 transition-colors"
                     >
-                      <Link
-                        to={`/books/${book.id}`}
-                        className="flex flex-1 items-start gap-4 min-w-0"
-                      >
-                        <BookCover
-                          coverUrl={book.cover_url}
-                          title={book.title}
-                          author={book.author}
-                          size="sm"
-                          className="h-24 w-16"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {book.genre && (
-                              <span className="inline-block rounded-full bg-[#7A5C9C]/12 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#7A5C9C]">
-                                {book.genre}
-                              </span>
-                            )}
-                            <span
-                              className={`inline-block rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${getStatusBadgeClass(log.status)}`}
-                            >
-                              {READING_STATUS_SHORT[log.status]}
-                            </span>
-                          </div>
-                          <h3 className="mt-1.5 text-base font-bold text-[#1F2A5F] hover:text-[#6396D8] line-clamp-2 transition-colors">
-                            {book.title}
-                          </h3>
-                          <p className="text-xs text-[#1F2A5F]/70">{book.author}</p>
-                          <p className="mt-1.5 text-[11px] text-[#1F2A5F]/55">
-                            Diperbarui {formatRelativeTime(log.updated_at)}
-                          </p>
-                        </div>
-                      </Link>
-
-                      {/* Quick status switch & delete */}
-                      <div className="flex flex-wrap items-center gap-2 border-t border-[#1F2A5F]/10 pt-3 sm:flex-col sm:items-end sm:border-t-0 sm:pt-0">
-                        <div className="flex flex-wrap gap-1.5">
-                          {SHELF_TABS.filter((t) => t.key !== log.status).map((tab) => (
-                            <button
-                              key={tab.key}
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => handleQuickStatusChange(log, tab.key)}
-                              className="rounded-md border border-[#1F2A5F]/20 bg-[#F6EED8]/60 px-2.5 py-1.5 text-[11px] font-semibold text-[#1F2A5F] hover:border-[#6396D8] hover:bg-[#6396D8]/15 transition-colors cursor-pointer disabled:opacity-50"
-                            >
-                              → {tab.key === 'tbr' ? 'TBR' : tab.label}
-                            </button>
-                          ))}
-                        </div>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleRemoveFromShelf(log)}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-[#9E2A3B] hover:bg-[#9E2A3B]/10 cursor-pointer disabled:opacity-50"
+                      <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                        <Link
+                          to={`/books/${book.id}`}
+                          className="flex flex-1 items-start gap-4 min-w-0"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          Hapus dari rak
-                        </button>
+                          <BookCover
+                            coverUrl={book.cover_url}
+                            title={book.title}
+                            author={book.author}
+                            size="sm"
+                            className="h-24 w-16"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {book.genre && (
+                                <span className="inline-block rounded-full bg-[#7A5C9C]/12 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#7A5C9C]">
+                                  {book.genre}
+                                </span>
+                              )}
+                              <span
+                                className={`inline-block rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${getStatusBadgeClass(log.status)}`}
+                              >
+                                {READING_STATUS_SHORT[log.status]}
+                              </span>
+                            </div>
+                            <h3 className="mt-1.5 text-base font-bold text-[#1F2A5F] hover:text-[#6396D8] line-clamp-2 transition-colors">
+                              {book.title}
+                            </h3>
+                            <p className="text-xs text-[#1F2A5F]/70">{book.author}</p>
+                            <p className="mt-1.5 text-[11px] text-[#1F2A5F]/55">
+                              Diperbarui {formatRelativeTime(log.updated_at)}
+                            </p>
+                          </div>
+                        </Link>
+
+                        {/* Quick status switch & delete */}
+                        <div className="flex flex-wrap items-center gap-2 border-t border-[#1F2A5F]/10 pt-3 sm:flex-col sm:items-end sm:border-t-0 sm:pt-0">
+                          <div className="flex flex-wrap gap-1.5">
+                            {SHELF_TABS.filter((t) => t.key !== log.status).map((tab) => (
+                              <button
+                                key={tab.key}
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleQuickStatusChange(log, tab.key)}
+                                className="rounded-md border border-[#1F2A5F]/20 bg-[#F6EED8]/60 px-2.5 py-1.5 text-[11px] font-semibold text-[#1F2A5F] hover:border-[#6396D8] hover:bg-[#6396D8]/15 transition-colors cursor-pointer disabled:opacity-50"
+                              >
+                                → {tab.key === 'tbr' ? 'TBR' : tab.label}
+                              </button>
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleRemoveFromShelf(log)}
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-[#9E2A3B] hover:bg-[#9E2A3B]/10 cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Hapus dari rak
+                          </button>
+                        </div>
                       </div>
+
+                      {log.status === 'reading' && (
+                        <ReadingProgressEditor
+                          currentPage={log.current_page}
+                          totalPages={log.total_pages}
+                          onSave={(payload) => handleSaveProgress(log, payload)}
+                          saving={savingProgressId === log.id}
+                          compact
+                        />
+                      )}
                     </article>
                   )
                 })}
@@ -430,6 +658,15 @@ export default function ProfilePage() {
           </div>
         </section>
       </div>
+
+      <AvatarCropModal
+        isOpen={Boolean(cropImageUrl)}
+        imageUrl={cropImageUrl}
+        onClose={handleCloseCropModal}
+        onConfirm={handleConfirmAvatarCrop}
+        onImageError={handleCropImageError}
+        saving={uploadingAvatar}
+      />
     </div>
   )
 }

@@ -7,6 +7,7 @@ import HomePage from './pages/HomePage'
 import BooksPage from './pages/BooksPage'
 import BookDetailPage from './pages/BookDetailPage'
 import ProfilePage from './pages/ProfilePage'
+import MemberProfilePage from './pages/MemberProfilePage'
 import AdminPage from './pages/AdminPage'
 import LoginPage from './pages/LoginPage'
 
@@ -21,6 +22,7 @@ export default function App() {
               <Route path="/" element={<HomePage />} />
               <Route path="/books" element={<BooksPage />} />
               <Route path="/books/:id" element={<BookDetailPage />} />
+              <Route path="/member/:username" element={<MemberProfilePage />} />
               <Route
                 path="/profile"
                 element={

@@ -30,7 +30,42 @@ function computeBookStats(book, reviews = [], readingLogs = []) {
   }
 }
 
-export async function getBooks({ search = '', genre = '' } = {}) {
+export function sortBooks(books = [], sortBy = 'newest') {
+  const list = [...books]
+
+  if (sortBy === 'highest_rating') {
+    return list.sort((a, b) => {
+      if ((b.avgRating || 0) !== (a.avgRating || 0)) {
+        return (b.avgRating || 0) - (a.avgRating || 0)
+      }
+      if ((b.reviewCount || 0) !== (a.reviewCount || 0)) {
+        return (b.reviewCount || 0) - (a.reviewCount || 0)
+      }
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    })
+  }
+
+  if (sortBy === 'most_read') {
+    return list.sort((a, b) => {
+      if ((b.activeReadersCount || 0) !== (a.activeReadersCount || 0)) {
+        return (b.activeReadersCount || 0) - (a.activeReadersCount || 0)
+      }
+      if ((b.readingCount || 0) !== (a.readingCount || 0)) {
+        return (b.readingCount || 0) - (a.readingCount || 0)
+      }
+      if ((b.reviewCount || 0) !== (a.reviewCount || 0)) {
+        return (b.reviewCount || 0) - (a.reviewCount || 0)
+      }
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    })
+  }
+
+  return list.sort(
+    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+  )
+}
+
+export async function getBooks({ search = '', genre = '', sortBy = 'newest' } = {}) {
   assertSupabaseConfigured()
 
   let query = supabase
@@ -61,7 +96,8 @@ export async function getBooks({ search = '', genre = '' } = {}) {
   if (revErr) throw revErr
   if (logErr) throw logErr
 
-  return books.map((book) => computeBookStats(book, reviews || [], logs || []))
+  const withStats = books.map((book) => computeBookStats(book, reviews || [], logs || []))
+  return sortBooks(withStats, sortBy)
 }
 
 export async function getBookById(bookId) {

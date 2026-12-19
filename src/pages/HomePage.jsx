@@ -15,14 +15,20 @@ import {
 import { useAuth } from '../context/AuthContext'
 import { getCurrentlyReadingFeed } from '../services/readingLogs'
 import { getRecentReviews } from '../services/reviews'
-import { getNextEvent } from '../services/events'
+import { getUpcomingEvents } from '../services/events'
+import { getEventRsvpsMap } from '../services/eventRsvps'
 import { getMembersWithSubstack } from '../services/profiles'
+import Avatar from '../components/Avatar'
 import BookCover from '../components/BookCover'
 import StarRating from '../components/StarRating'
 import EmptyState from '../components/EmptyState'
 import LoadingState from '../components/LoadingState'
+import EventRsvpControls from '../components/EventRsvpControls'
+import MemberLink from '../components/MemberLink'
+import { ReadingProgressBar } from '../components/ReadingProgressEditor'
 import {
   formatIndonesianDate,
+  formatReadingProgress,
   formatRelativeTime,
   getDisplayName,
   getStatusBadgeClass,
@@ -34,8 +40,19 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true)
   const [currentlyReading, setCurrentlyReading] = useState([])
   const [recentReviews, setRecentReviews] = useState([])
-  const [nextEvent, setNextEvent] = useState(null)
+  const [upcomingEvents, setUpcomingEvents] = useState([])
+  const [eventRsvps, setEventRsvps] = useState({})
   const [substackWriters, setSubstackWriters] = useState([])
+
+  const nextEvent = upcomingEvents[0] || null
+  const otherUpcomingEvents = upcomingEvents.slice(1)
+
+  const handleRsvpChange = (eventId, refreshedSummary) => {
+    setEventRsvps((prev) => ({
+      ...prev,
+      [eventId]: refreshedSummary,
+    }))
+  }
 
   useEffect(() => {
     let active = true
@@ -47,18 +64,33 @@ export default function HomePage() {
       }
       setLoading(true)
       try {
-        const [readingRes, reviewsRes, eventRes, writersRes] = await Promise.allSettled([
+        const [readingRes, reviewsRes, eventsRes, writersRes] = await Promise.allSettled([
           getCurrentlyReadingFeed(6),
           getRecentReviews(6),
-          getNextEvent(),
+          getUpcomingEvents(5),
           getMembersWithSubstack(4),
         ])
 
         if (!active) return
         if (readingRes.status === 'fulfilled') setCurrentlyReading(readingRes.value)
         if (reviewsRes.status === 'fulfilled') setRecentReviews(reviewsRes.value)
-        if (eventRes.status === 'fulfilled') setNextEvent(eventRes.value)
         if (writersRes.status === 'fulfilled') setSubstackWriters(writersRes.value)
+
+        if (eventsRes.status === 'fulfilled') {
+          const eventsList = eventsRes.value || []
+          setUpcomingEvents(eventsList)
+          if (eventsList.length > 0) {
+            try {
+              const rsvpsMap = await getEventRsvpsMap(
+                eventsList.map((e) => e.id),
+                user?.id || null
+              )
+              if (active) setEventRsvps(rsvpsMap)
+            } catch {
+              // Keep default empty RSVP map on read error
+            }
+          }
+        }
       } finally {
         if (active) setLoading(false)
       }
@@ -68,7 +100,7 @@ export default function HomePage() {
     return () => {
       active = false
     }
-  }, [isSupabaseConfigured])
+  }, [isSupabaseConfigured, user?.id])
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
@@ -153,12 +185,19 @@ export default function HomePage() {
                         {nextEvent.description}
                       </p>
                     )}
+
+                    <EventRsvpControls
+                      eventId={nextEvent.id}
+                      summary={eventRsvps[nextEvent.id]}
+                      onChange={handleRsvpChange}
+                    />
+
                     {nextEvent.registration_url && (
                       <a
                         href={normalizeExternalUrl(nextEvent.registration_url)}
                         target="_blank"
                         rel="noreferrer"
-                        className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-md bg-[#FECD71] px-4 py-2.5 text-xs font-bold tracking-wide text-[#1F2A5F] hover:bg-[#F3BE56] transition-colors"
+                        className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-md bg-[#FECD71] px-4 py-2.5 text-xs font-bold tracking-wide text-[#1F2A5F] hover:bg-[#F3BE56] transition-colors"
                       >
                         <span>
                           Daftar{' '}
@@ -186,6 +225,72 @@ export default function HomePage() {
             </div>
           </div>
         </div>
+
+        {/* Additional Upcoming Lembar Berkelana Events */}
+        {!loading && otherUpcomingEvents.length > 0 && (
+          <div className="mt-8 border-t border-[#1F2A5F]/12 pt-6">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#7A5C9C]">
+                  Agenda Mendatang
+                </p>
+                <h2 className="mt-0.5 font-display text-lg text-[#1F2A5F] sm:text-xl">
+                  Jadwal Lembar Berkelana Lainnya
+                </h2>
+              </div>
+            </div>
+
+            <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {otherUpcomingEvents.map((ev) => (
+                <article
+                  key={ev.id}
+                  className="zine-card flex flex-col justify-between rounded-md p-4"
+                >
+                  <div>
+                    <h3 className="text-base font-bold leading-snug text-[#1F2A5F]">
+                      {ev.title}
+                    </h3>
+                    <div className="mt-2 space-y-1 text-xs text-[#1F2A5F]/80">
+                      <p className="flex items-start gap-2">
+                        <Calendar className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6396D8]" />
+                        <span>{formatIndonesianDate(ev.event_date, { includeTime: true })}</span>
+                      </p>
+                      <p className="flex items-start gap-2">
+                        <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#7A5C9C]" />
+                        <span>{ev.location}</span>
+                      </p>
+                    </div>
+                    {ev.description && (
+                      <p className="mt-2.5 line-clamp-2 text-xs leading-relaxed text-[#1F2A5F]/75">
+                        {ev.description}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <EventRsvpControls
+                      eventId={ev.id}
+                      summary={eventRsvps[ev.id]}
+                      onChange={handleRsvpChange}
+                      compact
+                    />
+                    {ev.registration_url && (
+                      <a
+                        href={normalizeExternalUrl(ev.registration_url)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-2.5 inline-flex items-center gap-1 text-xs font-semibold text-[#1F2A5F] underline decoration-[#6396D8] underline-offset-4 hover:text-[#6396D8]"
+                      >
+                        Tautan Pendaftaran
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Activity Feed: Lagi Dibaca Sekarang + Ulasan Terbaru */}
@@ -232,41 +337,64 @@ export default function HomePage() {
                   {currentlyReading.map((item) => {
                     const book = item.books
                     if (!book) return null
+                    const progressText = formatReadingProgress(
+                      item.current_page,
+                      item.total_pages
+                    )
                     return (
-                      <Link
+                      <article
                         key={item.id}
-                        to={`/books/${book.id}`}
                         className="flex items-start gap-3.5 p-4 hover:bg-[#F6EED8]/50 transition-colors"
                       >
-                        <BookCover
-                          coverUrl={book.cover_url}
-                          title={book.title}
-                          author={book.author}
-                          size="sm"
-                          className="h-16 w-11"
-                        />
+                        <Link to={`/books/${book.id}`} className="shrink-0">
+                          <BookCover
+                            coverUrl={book.cover_url}
+                            title={book.title}
+                            author={book.author}
+                            size="sm"
+                            className="h-16 w-11"
+                          />
+                        </Link>
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <p className="text-xs font-medium text-[#1F2A5F]/80">
-                              <span className="font-semibold text-[#1F2A5F]">
-                                {getDisplayName(item.profile)}
-                              </span>
+                            <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1F2A5F]/80">
+                              <Avatar profile={item.profile} size="xs" variant="havelock" />
+                              <MemberLink
+                                profile={item.profile}
+                                className="font-semibold text-[#1F2A5F]"
+                              />
                             </p>
                             <span
                               className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${getStatusBadgeClass('reading')}`}
                             >
                               Lagi Dibaca
                             </span>
+                            {progressText && (
+                              <span className="inline-block rounded-full bg-[#6396D8]/15 px-2 py-0.5 text-[10px] font-semibold text-[#1F2A5F]">
+                                {progressText}
+                              </span>
+                            )}
                           </div>
-                          <h3 className="mt-1 truncate text-sm font-semibold text-[#1F2A5F]">
+                          <Link
+                            to={`/books/${book.id}`}
+                            className="mt-1 block truncate text-sm font-semibold text-[#1F2A5F] hover:text-[#6396D8] transition-colors"
+                          >
                             {book.title}
-                          </h3>
+                          </Link>
                           <p className="truncate text-xs text-[#1F2A5F]/70">{book.author}</p>
+                          {Number(item.total_pages) > 0 && (
+                            <ReadingProgressBar
+                              currentPage={item.current_page}
+                              totalPages={item.total_pages}
+                              showLabel={false}
+                              className="mt-1.5 max-w-[200px]"
+                            />
+                          )}
                           <p className="mt-1 text-[11px] text-[#1F2A5F]/55">
                             {formatRelativeTime(item.updated_at)}
                           </p>
                         </div>
-                      </Link>
+                      </article>
                     )
                   })}
                 </div>
@@ -336,9 +464,10 @@ export default function HomePage() {
                           </p>
                         </div>
 
-                        <div className="mt-4 flex items-center justify-between border-t border-[#1F2A5F]/10 pt-3 text-xs text-[#1F2A5F]/65">
-                          <span className="font-medium text-[#1F2A5F]/85 truncate">
-                            — {getDisplayName(review.profile)}
+                        <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#1F2A5F]/10 pt-3 text-xs text-[#1F2A5F]/65">
+                          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-[#1F2A5F]/85">
+                            <Avatar profile={review.profile} size="xs" />
+                            <MemberLink profile={review.profile} className="truncate" />
                           </span>
                           <span className="shrink-0">{formatRelativeTime(review.created_at)}</span>
                         </div>
@@ -420,9 +549,12 @@ export default function HomePage() {
                         href={normalizeExternalUrl(writer.substack_url)}
                         target="_blank"
                         rel="noreferrer"
-                        className="flex items-center justify-between text-xs font-semibold text-[#1F2A5F] hover:text-[#6396D8] transition-colors"
+                        className="flex items-center justify-between gap-2 text-xs font-semibold text-[#1F2A5F] hover:text-[#6396D8] transition-colors"
                       >
-                        <span className="truncate">{getDisplayName(writer)}</span>
+                        <span className="inline-flex min-w-0 items-center gap-1.5">
+                          <Avatar profile={writer} size="xs" />
+                          <span className="truncate">{getDisplayName(writer)}</span>
+                        </span>
                         <ExternalLink className="h-3 w-3 shrink-0 opacity-70" />
                       </a>
                     </li>

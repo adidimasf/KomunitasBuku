@@ -8,6 +8,7 @@ import {
   Trash2,
   MessageSquare,
   ExternalLink,
+  Quote,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
@@ -15,6 +16,7 @@ import { getBookById } from '../services/books'
 import {
   deleteUserBookLog,
   getUserBookLog,
+  updateReadingProgress,
   upsertReadingLog,
 } from '../services/readingLogs'
 import {
@@ -23,14 +25,20 @@ import {
   getUserBookReview,
   upsertReview,
 } from '../services/reviews'
+import {
+  createBookQuote,
+  deleteBookQuote,
+  getQuotesByBookId,
+} from '../services/bookQuotes'
+import Avatar from '../components/Avatar'
 import BookCover from '../components/BookCover'
 import StarRating from '../components/StarRating'
 import LoadingState from '../components/LoadingState'
 import EmptyState from '../components/EmptyState'
+import ReadingProgressEditor from '../components/ReadingProgressEditor'
+import MemberLink from '../components/MemberLink'
 import {
   formatIndonesianDate,
-  getDisplayName,
-  getInitials,
   normalizeExternalUrl,
   READING_STATUS_SHORT,
 } from '../utils/format'
@@ -70,6 +78,7 @@ export default function BookDetailPage() {
 
   const [book, setBook] = useState(null)
   const [reviews, setReviews] = useState([])
+  const [quotes, setQuotes] = useState([])
   const [userLog, setUserLog] = useState(null)
   const [loading, setLoading] = useState(true)
 
@@ -78,8 +87,15 @@ export default function BookDetailPage() {
   const [content, setContent] = useState('')
   const [hasOwnReview, setHasOwnReview] = useState(false)
   const [savingStatus, setSavingStatus] = useState(false)
+  const [savingProgress, setSavingProgress] = useState(false)
   const [savingReview, setSavingReview] = useState(false)
   const [deletingReviewId, setDeletingReviewId] = useState(null)
+
+  // Quote form state
+  const [quoteText, setQuoteText] = useState('')
+  const [quotePage, setQuotePage] = useState('')
+  const [savingQuote, setSavingQuote] = useState(false)
+  const [deletingQuoteId, setDeletingQuoteId] = useState(null)
 
   const loadBookDetail = useCallback(async () => {
     if (!isSupabaseConfigured) {
@@ -88,15 +104,17 @@ export default function BookDetailPage() {
     }
     setLoading(true)
     try {
-      const [bookData, reviewsData, logData, ownReviewData] = await Promise.all([
+      const [bookData, reviewsData, quotesData, logData, ownReviewData] = await Promise.all([
         getBookById(id),
         getReviewsByBookId(id),
+        getQuotesByBookId(id, { isAuthenticated: Boolean(user) }),
         user ? getUserBookLog(user.id, id) : Promise.resolve(null),
         user ? getUserBookReview(user.id, id) : Promise.resolve(null),
       ])
 
       setBook(bookData)
       setReviews(reviewsData)
+      setQuotes(quotesData)
       setUserLog(logData)
 
       if (ownReviewData) {
@@ -157,6 +175,71 @@ export default function BookDetailPage() {
       toast.error(err.message || 'Gagal menghapus buku dari rak.')
     } finally {
       setSavingStatus(false)
+    }
+  }
+
+  const handleSaveProgress = async ({ current_page, total_pages }) => {
+    if (!user) return
+    setSavingProgress(true)
+    try {
+      const updated = await updateReadingProgress({
+        user_id: user.id,
+        book_id: id,
+        current_page,
+        total_pages,
+      })
+      setUserLog(updated)
+      toast.success('Progres halaman berhasil disimpan.')
+    } catch (err) {
+      toast.error(err.message || 'Gagal menyimpan progres halaman.')
+    } finally {
+      setSavingProgress(false)
+    }
+  }
+
+  const handleSubmitQuote = async (e) => {
+    e.preventDefault()
+    if (!user) {
+      toast.info('Silakan masuk untuk menambahkan kutipan favorit.')
+      navigate('/login', { state: { from: `/books/${id}` } })
+      return
+    }
+    if (!quoteText.trim()) {
+      toast.error('Tulis isi kutipan terlebih dahulu.')
+      return
+    }
+
+    setSavingQuote(true)
+    try {
+      await createBookQuote({
+        book_id: id,
+        user_id: user.id,
+        quote_text: quoteText,
+        page_number: quotePage,
+      })
+      setQuoteText('')
+      setQuotePage('')
+      const refreshedQuotes = await getQuotesByBookId(id, { isAuthenticated: true })
+      setQuotes(refreshedQuotes)
+      toast.success('Kutipan favorit berhasil ditambahkan.')
+    } catch (err) {
+      toast.error(err.message || 'Gagal menyimpan kutipan favorit.')
+    } finally {
+      setSavingQuote(false)
+    }
+  }
+
+  const handleDeleteQuote = async (quoteId) => {
+    if (!window.confirm('Hapus kutipan favorit ini?')) return
+    setDeletingQuoteId(quoteId)
+    try {
+      await deleteBookQuote(quoteId)
+      setQuotes((prev) => prev.filter((q) => q.id !== quoteId))
+      toast.success('Kutipan berhasil dihapus.')
+    } catch (err) {
+      toast.error(err.message || 'Gagal menghapus kutipan.')
+    } finally {
+      setDeletingQuoteId(null)
     }
   }
 
@@ -268,7 +351,17 @@ export default function BookDetailPage() {
                 )}
                 <span className="text-xs text-[#1F2A5F]/65">
                   Ditambahkan {formatIndonesianDate(book.created_at)}
-                  {book.addedByProfile ? ` oleh ${getDisplayName(book.addedByProfile)}` : ''}
+                  {book.addedByProfile ? (
+                    <>
+                      {' '}oleh{' '}
+                      <MemberLink
+                        profile={book.addedByProfile}
+                        className="font-semibold text-[#1F2A5F]"
+                      />
+                    </>
+                  ) : (
+                    ''
+                  )}
                 </span>
               </div>
 
@@ -353,7 +446,166 @@ export default function BookDetailPage() {
                   </button>
                 )}
               </div>
+
+              {userLog?.status === 'reading' && (
+                <ReadingProgressEditor
+                  currentPage={userLog.current_page}
+                  totalPages={userLog.total_pages}
+                  onSave={handleSaveProgress}
+                  saving={savingProgress}
+                />
+              )}
             </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Kutipan Favorit / Book Quotes */}
+      <section className="mt-10 grid gap-8 lg:grid-cols-12">
+        <div className="lg:col-span-5">
+          <div className="zine-card rounded-md p-5 sm:p-6">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#7A5C9C]">
+              Baris Berkesan
+            </p>
+            <h2 className="mt-1 font-display text-lg text-[#1F2A5F]">
+              Tambah Kutipan Favorit
+            </h2>
+
+            {user ? (
+              <form onSubmit={handleSubmitQuote} className="mt-4 space-y-4">
+                <div>
+                  <label
+                    htmlFor="quote-text"
+                    className="block text-xs font-semibold uppercase tracking-wider text-[#1F2A5F]/80"
+                  >
+                    Kutipan Singkat *
+                  </label>
+                  <textarea
+                    id="quote-text"
+                    rows={4}
+                    required
+                    value={quoteText}
+                    onChange={(e) => setQuoteText(e.target.value)}
+                    placeholder="Catat kalimat atau paragraf pendek yang paling menempel di ingatanmu..."
+                    className="mt-1.5 w-full rounded-md border border-[#1F2A5F]/20 bg-white p-3 text-sm leading-relaxed text-[#1F2A5F] placeholder:text-[#1F2A5F]/40 focus:border-[#6396D8] focus:ring-2 focus:ring-[#6396D8]/25 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="quote-page"
+                    className="block text-xs font-semibold uppercase tracking-wider text-[#1F2A5F]/80"
+                  >
+                    Nomor Halaman (Opsional)
+                  </label>
+                  <input
+                    id="quote-page"
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={quotePage}
+                    onChange={(e) => setQuotePage(e.target.value)}
+                    placeholder="Contoh: 85"
+                    className="mt-1.5 w-full rounded-md border border-[#1F2A5F]/20 bg-white px-3 py-2 text-sm text-[#1F2A5F] placeholder:text-[#1F2A5F]/40 focus:border-[#6396D8] focus:ring-2 focus:ring-[#6396D8]/25 focus:outline-none"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={savingQuote}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-[#7A5C9C] py-2.5 text-sm font-semibold text-white hover:bg-[#634882] transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <Quote className="h-4 w-4" />
+                  {savingQuote ? 'Menyimpan...' : 'Simpan Kutipan'}
+                </button>
+              </form>
+            ) : (
+              <div className="mt-4 rounded-md border border-[#1F2A5F]/15 bg-[#F6EED8]/60 p-4 text-sm text-[#1F2A5F]/80">
+                <p>Masuk sebagai anggota untuk mencatat kutipan favoritmu dari buku ini.</p>
+                <Link
+                  to="/login"
+                  state={{ from: `/books/${id}` }}
+                  className="mt-3 inline-block rounded-md bg-[#1F2A5F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#161F47]"
+                >
+                  Masuk / Daftar
+                </Link>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="lg:col-span-7">
+          <div className="flex items-baseline justify-between border-b border-[#1F2A5F]/15 pb-3">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#7A5C9C]">
+                Kliping Pembaca
+              </p>
+              <h2 className="mt-1 font-display text-xl text-[#1F2A5F] sm:text-2xl">
+                Kutipan Favorit ({quotes.length})
+              </h2>
+            </div>
+          </div>
+
+          <div className="mt-5 space-y-4">
+            {quotes.length === 0 ? (
+              <EmptyState
+                icon={Quote}
+                title="Belum ada kutipan favorit"
+                description="Bagikan satu kalimat berkesan dari buku ini agar tersimpan rapi di kliping komunitas."
+              />
+            ) : (
+              quotes.map((quote) => {
+                const isOwner = user && quote.user_id === user.id
+                const canDelete = isOwner || canModerate
+                return (
+                  <article
+                    key={quote.id}
+                    className="zine-card rounded-md border-l-4 border-l-[#7A5C9C] p-5"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <blockquote className="text-sm italic leading-relaxed text-[#1F2A5F] sm:text-[15px]">
+                        “{quote.quote_text}”
+                      </blockquote>
+                      {canDelete && (
+                        <button
+                          type="button"
+                          disabled={deletingQuoteId === quote.id}
+                          onClick={() => handleDeleteQuote(quote.id)}
+                          className="shrink-0 rounded-md p-1.5 text-[#9E2A3B] hover:bg-[#9E2A3B]/10 transition-colors cursor-pointer disabled:opacity-50"
+                          title={isOwner ? 'Hapus kutipan saya' : 'Hapus kutipan (Moderasi)'}
+                          aria-label="Hapus kutipan"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#1F2A5F]/10 pt-3 text-xs text-[#1F2A5F]/70">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Avatar profile={quote.profile} size="xs" variant="havelock" />
+                          <span>
+                            Dicatat oleh{' '}
+                            <MemberLink
+                              profile={quote.profile}
+                              className="font-semibold text-[#1F2A5F]"
+                            />
+                          </span>
+                        </span>
+                        {quote.page_number && (
+                          <span className="rounded-full bg-[#7A5C9C]/12 px-2 py-0.5 text-[10px] font-semibold text-[#7A5C9C]">
+                            hal. {quote.page_number}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] text-[#1F2A5F]/55">
+                        {formatIndonesianDate(quote.created_at)}
+                      </span>
+                    </div>
+                  </article>
+                )
+              })
+            )}
           </div>
         </div>
       </section>
@@ -456,13 +708,11 @@ export default function BookDetailPage() {
                   <article key={review.id} className="zine-card rounded-md p-5">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3">
-                        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#1F2A5F]/10 text-xs font-bold text-[#1F2A5F]">
-                          {getInitials(review.profile)}
-                        </div>
+                        <Avatar profile={review.profile} size="md" variant="havelock" />
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="text-sm font-semibold text-[#1F2A5F]">
-                              {getDisplayName(review.profile)}
+                              <MemberLink profile={review.profile} />
                             </p>
                             {review.profile?.substack_url && (
                               <a

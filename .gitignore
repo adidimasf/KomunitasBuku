@@ -16,6 +16,10 @@ dist-ssr
 .env
 .env.local
 .env.*.local
+.env.tutorial
+
+# Recorded tutorial videos
+tutorial-videos/
 
 # Editor directories and files
 .vscode/*

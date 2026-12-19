@@ -123,3 +123,22 @@ export function toDatetimeLocalValue(isoString) {
   const pad = (n) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
+
+export function getReadingProgressPercent(currentPage, totalPages) {
+  const current = Number(currentPage) || 0
+  const total = Number(totalPages) || 0
+  if (total <= 0) return 0
+  return Math.min(100, Math.max(0, Math.round((current / total) * 100)))
+}
+
+export function formatReadingProgress(currentPage, totalPages) {
+  const current = Number(currentPage) || 0
+  const total = Number(totalPages) || 0
+  if (total > 0) {
+    return `hal. ${current} / ${total}`
+  }
+  if (current > 0) {
+    return `hal. ${current}`
+  }
+  return ''
+}
