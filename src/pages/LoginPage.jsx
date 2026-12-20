@@ -1,8 +1,114 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
-import { Mail, Lock, User, AtSign, ArrowLeft } from 'lucide-react'
+import {
+  Mail,
+  Lock,
+  User,
+  AtSign,
+  ArrowLeft,
+  MailWarning,
+  MailCheck,
+  RefreshCw,
+} from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
+import { supabase, assertSupabaseConfigured } from '../lib/supabase'
+
+const RESEND_COOLDOWN_SECONDS = 60
+
+function translateAuthError(err) {
+  const rawMessage = err?.message || ''
+  const msg = rawMessage.toLowerCase()
+  const code = (err?.code || '').toLowerCase()
+
+  if (msg.includes('email not confirmed') || code === 'email_not_confirmed') {
+    return {
+      type: 'unconfirmed_email',
+      message:
+        'Akunmu sudah terdaftar, tapi email belum dikonfirmasi. Cek kotak masuk (atau folder Spam) untuk mengaktifkannya.',
+    }
+  }
+
+  if (
+    msg.includes('invalid login credentials') ||
+    code === 'invalid_credentials'
+  ) {
+    return {
+      type: 'error',
+      message: 'Email atau kata sandi belum cocok. Coba periksa lagi, ya.',
+    }
+  }
+
+  if (
+    msg.includes('user already registered') ||
+    msg.includes('already been registered') ||
+    code === 'user_already_exists'
+  ) {
+    return {
+      type: 'error',
+      message: 'Email ini sudah terdaftar. Silakan masuk lewat tab Masuk.',
+    }
+  }
+
+  if (
+    err?.status === 429 ||
+    msg.includes('rate limit') ||
+    msg.includes('too many requests') ||
+    msg.includes('for security purposes') ||
+    code === 'over_email_send_rate_limit' ||
+    code === 'over_request_rate_limit'
+  ) {
+    return {
+      type: 'error',
+      message:
+        'Terlalu banyak percobaan dalam waktu singkat. Mohon tunggu sebentar sebelum mencoba lagi, ya.',
+    }
+  }
+
+  if (
+    msg.includes('password should be at least') ||
+    code === 'weak_password'
+  ) {
+    return {
+      type: 'error',
+      message:
+        'Kata sandi minimal 6 karakter. Coba gunakan kombinasi yang lebih kuat, ya.',
+    }
+  }
+
+  if (
+    msg.includes('invalid email') ||
+    msg.includes('unable to validate email') ||
+    code === 'validation_failed'
+  ) {
+    return {
+      type: 'error',
+      message:
+        'Format email belum valid. Coba periksa kembali alamat email kamu, ya.',
+    }
+  }
+
+  if (msg.includes('failed to fetch') || msg.includes('network')) {
+    return {
+      type: 'error',
+      message:
+        'Koneksi sedang terganggu. Periksa jaringan internetmu lalu coba lagi, ya.',
+    }
+  }
+
+  if (rawMessage.startsWith('Konfigurasi Supabase')) {
+    return {
+      type: 'error',
+      message: rawMessage,
+    }
+  }
+
+  return {
+    type: 'error',
+    message:
+      'Autentikasi belum berhasil. Coba periksa kembali data kamu atau ulangi beberapa saat lagi, ya.',
+  }
+}
 
 export default function LoginPage() {
   const { user, signInWithEmail, signUpWithEmail } = useAuth()
@@ -17,14 +123,60 @@ export default function LoginPage() {
   const [fullName, setFullName] = useState('')
   const [username, setUsername] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [unconfirmedEmail, setUnconfirmedEmail] = useState('')
+  const [registeredEmail, setRegisteredEmail] = useState('')
+  const [resending, setResending] = useState(false)
+  const [resendCooldown, setResendCooldown] = useState(0)
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return undefined
+    const timer = setTimeout(() => {
+      setResendCooldown((prev) => Math.max(0, prev - 1))
+    }, 1000)
+    return () => clearTimeout(timer)
+  }, [resendCooldown])
 
   if (user) {
     return <Navigate to={redirectTo} replace />
   }
 
+  const handleSwitchMode = (nextMode) => {
+    setMode(nextMode)
+    if (nextMode === 'register') {
+      setUnconfirmedEmail('')
+    } else {
+      setRegisteredEmail('')
+    }
+  }
+
+  const handleResendConfirmation = async (targetEmail) => {
+    const cleanEmail = (targetEmail || email).trim()
+    if (!cleanEmail || resending || resendCooldown > 0) return
+
+    setResending(true)
+    try {
+      assertSupabaseConfigured()
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: cleanEmail,
+      })
+      if (error) throw error
+      setResendCooldown(RESEND_COOLDOWN_SECONDS)
+      toast.success(
+        'Email konfirmasi sudah dikirim ulang. Cek kotak masuk atau folder Spam kamu, ya.'
+      )
+    } catch (err) {
+      const translated = translateAuthError(err)
+      toast.error(translated.message)
+    } finally {
+      setResending(false)
+    }
+  }
+
   const handleSubmit = async (e) => {
     e.preventDefault()
     setSubmitting(true)
+    setUnconfirmedEmail('')
     try {
       if (mode === 'login') {
         await signInWithEmail({ email, password })
@@ -36,14 +188,20 @@ export default function LoginPage() {
           toast.success('Akun berhasil dibuat. Selamat bergabung!')
           navigate(redirectTo, { replace: true })
         } else {
-          toast.info(
-            'Pendaftaran berhasil! Silakan cek kotak masuk email kamu untuk verifikasi akun.'
+          setRegisteredEmail(email.trim())
+          setPassword('')
+          toast.success(
+            'Pendaftaran berhasil! Silakan cek email kamu untuk konfirmasi akun.'
           )
-          setMode('login')
         }
       }
     } catch (err) {
-      toast.error(err.message || 'Autentikasi gagal. Periksa kembali data kamu.')
+      const translated = translateAuthError(err)
+      if (translated.type === 'unconfirmed_email') {
+        setUnconfirmedEmail(email.trim())
+      } else {
+        toast.error(translated.message)
+      }
     } finally {
       setSubmitting(false)
     }
@@ -92,7 +250,7 @@ export default function LoginPage() {
           <div className="mt-6 grid grid-cols-2 rounded-md border border-[#1F2A5F]/15 bg-[#F6EED8]/70 p-1">
             <button
               type="button"
-              onClick={() => setMode('login')}
+              onClick={() => handleSwitchMode('login')}
               className={`rounded-sm py-2 text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
                 mode === 'login'
                   ? 'bg-[#1F2A5F] text-white shadow-xs'
@@ -103,7 +261,7 @@ export default function LoginPage() {
             </button>
             <button
               type="button"
-              onClick={() => setMode('register')}
+              onClick={() => handleSwitchMode('register')}
               className={`rounded-sm py-2 text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
                 mode === 'register'
                   ? 'bg-[#1F2A5F] text-white shadow-xs'
@@ -114,110 +272,203 @@ export default function LoginPage() {
             </button>
           </div>
 
-          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-            {mode === 'register' && (
-              <>
-                <div>
-                  <label
-                    htmlFor="auth-fullname"
-                    className="block text-xs font-semibold uppercase tracking-wider text-[#1F2A5F]/80"
-                  >
-                    Nama Lengkap
-                  </label>
-                  <div className="relative mt-1.5">
-                    <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7A5C9C]" />
-                    <input
-                      id="auth-fullname"
-                      type="text"
-                      required
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Contoh: Nadia Prameswari"
-                      className="w-full rounded-md border border-[#1F2A5F]/20 bg-white py-2.5 pl-9 pr-3.5 text-sm text-[#1F2A5F] placeholder:text-[#1F2A5F]/40 focus:border-[#6396D8] focus:ring-2 focus:ring-[#6396D8]/25 focus:outline-none"
-                    />
-                  </div>
+          {mode === 'register' && registeredEmail ? (
+            <div
+              role="status"
+              className="mt-6 rounded-md border border-[#E8B54F]/60 bg-[#FECD71]/20 p-5 text-[#1F2A5F]"
+            >
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#1F2A5F]/15 bg-[#FFFDF8] text-[#1F2A5F]">
+                  <MailCheck className="h-4 w-4" />
                 </div>
-
-                <div>
-                  <label
-                    htmlFor="auth-username"
-                    className="block text-xs font-semibold uppercase tracking-wider text-[#1F2A5F]/80"
-                  >
-                    Username
-                  </label>
-                  <div className="relative mt-1.5">
-                    <AtSign className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7A5C9C]" />
-                    <input
-                      id="auth-username"
-                      type="text"
-                      required
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value.replace(/\s+/g, ''))}
-                      placeholder="nadiabaca"
-                      className="w-full rounded-md border border-[#1F2A5F]/20 bg-white py-2.5 pl-9 pr-3.5 text-sm text-[#1F2A5F] placeholder:text-[#1F2A5F]/40 focus:border-[#6396D8] focus:ring-2 focus:ring-[#6396D8]/25 focus:outline-none"
-                    />
-                  </div>
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-sm font-semibold text-[#1F2A5F]">
+                    Satu langkah lagi — cek email kamu
+                  </h2>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[#1F2A5F]/85">
+                    Kami sudah mengirim tautan konfirmasi ke{' '}
+                    <span className="font-semibold text-[#1F2A5F] break-all">
+                      {registeredEmail}
+                    </span>
+                    . Buka kotak masuk (atau folder Spam) lalu klik tautan tersebut
+                    untuk mengaktifkan akun Solace &amp; Chapter Club kamu.
+                  </p>
                 </div>
-              </>
-            )}
+              </div>
 
-            <div>
-              <label
-                htmlFor="auth-email"
-                className="block text-xs font-semibold uppercase tracking-wider text-[#1F2A5F]/80"
-              >
-                Email
-              </label>
-              <div className="relative mt-1.5">
-                <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7A5C9C]" />
-                <input
-                  id="auth-email"
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="kamu@email.com"
-                  className="w-full rounded-md border border-[#1F2A5F]/20 bg-white py-2.5 pl-9 pr-3.5 text-sm text-[#1F2A5F] placeholder:text-[#1F2A5F]/40 focus:border-[#6396D8] focus:ring-2 focus:ring-[#6396D8]/25 focus:outline-none"
-                />
+              <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+                <button
+                  type="button"
+                  onClick={() => handleResendConfirmation(registeredEmail)}
+                  disabled={resending || resendCooldown > 0}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-[#1F2A5F]/25 bg-[#FFFDF8] px-3 py-2 text-xs font-semibold text-[#1F2A5F] hover:border-[#6396D8] hover:text-[#6396D8] transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${resending ? 'animate-spin' : ''}`}
+                  />
+                  {resending
+                    ? 'Mengirim ulang...'
+                    : resendCooldown > 0
+                      ? `Kirim ulang (${resendCooldown} dtk)`
+                      : 'Kirim ulang'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmail(registeredEmail)
+                    setPassword('')
+                    setRegisteredEmail('')
+                    setMode('login')
+                  }}
+                  className="inline-flex flex-1 items-center justify-center rounded-md bg-[#1F2A5F] px-3 py-2 text-xs font-semibold text-white hover:bg-[#161F47] transition-colors cursor-pointer"
+                >
+                  Lanjut ke Masuk
+                </button>
               </div>
             </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+              {mode === 'register' && (
+                <>
+                  <div>
+                    <label
+                      htmlFor="auth-fullname"
+                      className="block text-xs font-semibold uppercase tracking-wider text-[#1F2A5F]/80"
+                    >
+                      Nama Lengkap
+                    </label>
+                    <div className="relative mt-1.5">
+                      <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7A5C9C]" />
+                      <input
+                        id="auth-fullname"
+                        type="text"
+                        required
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="Contoh: Nadia Prameswari"
+                        className="w-full rounded-md border border-[#1F2A5F]/20 bg-white py-2.5 pl-9 pr-3.5 text-sm text-[#1F2A5F] placeholder:text-[#1F2A5F]/40 focus:border-[#6396D8] focus:ring-2 focus:ring-[#6396D8]/25 focus:outline-none"
+                      />
+                    </div>
+                  </div>
 
-            <div>
-              <label
-                htmlFor="auth-password"
-                className="block text-xs font-semibold uppercase tracking-wider text-[#1F2A5F]/80"
-              >
-                Kata Sandi
-              </label>
-              <div className="relative mt-1.5">
-                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7A5C9C]" />
-                <input
-                  id="auth-password"
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimal 6 karakter"
-                  className="w-full rounded-md border border-[#1F2A5F]/20 bg-white py-2.5 pl-9 pr-3.5 text-sm text-[#1F2A5F] placeholder:text-[#1F2A5F]/40 focus:border-[#6396D8] focus:ring-2 focus:ring-[#6396D8]/25 focus:outline-none"
-                />
+                  <div>
+                    <label
+                      htmlFor="auth-username"
+                      className="block text-xs font-semibold uppercase tracking-wider text-[#1F2A5F]/80"
+                    >
+                      Username
+                    </label>
+                    <div className="relative mt-1.5">
+                      <AtSign className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7A5C9C]" />
+                      <input
+                        id="auth-username"
+                        type="text"
+                        required
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value.replace(/\s+/g, ''))}
+                        placeholder="nadiabaca"
+                        className="w-full rounded-md border border-[#1F2A5F]/20 bg-white py-2.5 pl-9 pr-3.5 text-sm text-[#1F2A5F] placeholder:text-[#1F2A5F]/40 focus:border-[#6396D8] focus:ring-2 focus:ring-[#6396D8]/25 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <div>
+                <label
+                  htmlFor="auth-email"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#1F2A5F]/80"
+                >
+                  Email
+                </label>
+                <div className="relative mt-1.5">
+                  <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7A5C9C]" />
+                  <input
+                    id="auth-email"
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value)
+                      if (unconfirmedEmail) {
+                        setUnconfirmedEmail('')
+                      }
+                    }}
+                    placeholder="kamu@email.com"
+                    className="w-full rounded-md border border-[#1F2A5F]/20 bg-white py-2.5 pl-9 pr-3.5 text-sm text-[#1F2A5F] placeholder:text-[#1F2A5F]/40 focus:border-[#6396D8] focus:ring-2 focus:ring-[#6396D8]/25 focus:outline-none"
+                  />
+                </div>
               </div>
-            </div>
 
-            <div className="pt-1">
-              <button
-                type="submit"
-                disabled={submitting}
-                className="w-full rounded-md bg-[#1F2A5F] py-2.5 text-sm font-semibold text-white hover:bg-[#161F47] transition-colors cursor-pointer disabled:opacity-60"
-              >
-                {submitting
-                  ? 'Memproses...'
-                  : mode === 'login'
-                    ? 'Masuk'
-                    : 'Buat Akun Anggota'}
-              </button>
-            </div>
-          </form>
+              <div>
+                <label
+                  htmlFor="auth-password"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#1F2A5F]/80"
+                >
+                  Kata Sandi
+                </label>
+                <div className="relative mt-1.5">
+                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7A5C9C]" />
+                  <input
+                    id="auth-password"
+                    type="password"
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Minimal 6 karakter"
+                    className="w-full rounded-md border border-[#1F2A5F]/20 bg-white py-2.5 pl-9 pr-3.5 text-sm text-[#1F2A5F] placeholder:text-[#1F2A5F]/40 focus:border-[#6396D8] focus:ring-2 focus:ring-[#6396D8]/25 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {mode === 'login' && unconfirmedEmail && (
+                <div
+                  role="status"
+                  className="rounded-md border border-[#E8B54F]/60 bg-[#FECD71]/20 p-3.5 text-[#1F2A5F]"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <MailWarning className="mt-0.5 h-4 w-4 shrink-0 text-[#1F2A5F]" />
+                    <div className="min-w-0 flex-1 space-y-2.5">
+                      <p className="text-xs leading-relaxed text-[#1F2A5F]">
+                        Akunmu sudah terdaftar, tapi email belum dikonfirmasi. Cek
+                        kotak masuk (atau folder Spam) untuk mengaktifkannya.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => handleResendConfirmation(unconfirmedEmail)}
+                        disabled={resending || resendCooldown > 0}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-[#1F2A5F]/25 bg-[#FFFDF8] px-3 py-1.5 text-xs font-semibold text-[#1F2A5F] hover:border-[#6396D8] hover:text-[#6396D8] transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${resending ? 'animate-spin' : ''}`}
+                        />
+                        {resending
+                          ? 'Mengirim ulang...'
+                          : resendCooldown > 0
+                            ? `Kirim ulang dalam ${resendCooldown} dtk`
+                            : 'Kirim ulang email konfirmasi'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-1">
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full rounded-md bg-[#1F2A5F] py-2.5 text-sm font-semibold text-white hover:bg-[#161F47] transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {submitting
+                    ? 'Memproses...'
+                    : mode === 'login'
+                      ? 'Masuk'
+                      : 'Buat Akun Anggota'}
+                </button>
+              </div>
+            </form>
+          )}
         </div>
 
         <p className="mt-5 text-center text-xs text-[#1F2A5F]/65">
