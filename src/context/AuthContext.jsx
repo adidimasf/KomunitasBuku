@@ -126,18 +126,6 @@ export function AuthProvider({ children }) {
     return data
   }
 
-  const signInWithGoogle = async () => {
-    assertSupabaseConfigured()
-    const { data, error } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo: `${window.location.origin}/`,
-      },
-    })
-    if (error) throw error
-    return data
-  }
-
   const signOut = async () => {
     if (!isSupabaseConfigured) return
     const { error } = await supabase.auth.signOut()
@@ -165,7 +153,6 @@ export function AuthProvider({ children }) {
     refreshProfile,
     signInWithEmail,
     signUpWithEmail,
-    signInWithGoogle,
     signOut,
   }
 
