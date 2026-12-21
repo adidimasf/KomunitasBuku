@@ -108,6 +108,65 @@ export function getInitials(profile) {
     .join('')
 }
 
+export const USERNAME_PATTERN = /^[a-z0-9_]+$/
+export const USERNAME_MIN_LENGTH = 3
+export const USERNAME_MAX_LENGTH = 30
+
+export function normalizeUsername(value) {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+}
+
+export function validateUsername(value, { required = true } = {}) {
+  const normalized = normalizeUsername(value)
+
+  if (!normalized) {
+    if (required) {
+      return {
+        valid: false,
+        value: '',
+        error: 'Username wajib diisi.',
+      }
+    }
+    return {
+      valid: true,
+      value: null,
+      error: null,
+    }
+  }
+
+  if (!USERNAME_PATTERN.test(normalized)) {
+    return {
+      valid: false,
+      value: normalized,
+      error: 'Username hanya boleh berisi huruf kecil, angka, dan underscore (_).',
+    }
+  }
+
+  if (normalized.length < USERNAME_MIN_LENGTH) {
+    return {
+      valid: false,
+      value: normalized,
+      error: `Username minimal ${USERNAME_MIN_LENGTH} karakter.`,
+    }
+  }
+
+  if (normalized.length > USERNAME_MAX_LENGTH) {
+    return {
+      valid: false,
+      value: normalized,
+      error: `Username maksimal ${USERNAME_MAX_LENGTH} karakter.`,
+    }
+  }
+
+  return {
+    valid: true,
+    value: normalized,
+    error: null,
+  }
+}
+
 export function normalizeExternalUrl(url) {
   if (!url) return ''
   const trimmed = url.trim()

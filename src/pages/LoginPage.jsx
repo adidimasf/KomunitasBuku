@@ -13,6 +13,7 @@ import {
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { supabase, assertSupabaseConfigured } from '../lib/supabase'
+import { validateUsername } from '../utils/format'
 
 const RESEND_COOLDOWN_SECONDS = 60
 
@@ -96,6 +97,13 @@ function translateAuthError(err) {
     }
   }
 
+  if (code === 'invalid_username') {
+    return {
+      type: 'error',
+      message: rawMessage,
+    }
+  }
+
   if (rawMessage.startsWith('Konfigurasi Supabase')) {
     return {
       type: 'error',
@@ -122,6 +130,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState('')
   const [fullName, setFullName] = useState('')
   const [username, setUsername] = useState('')
+  const [usernameError, setUsernameError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [unconfirmedEmail, setUnconfirmedEmail] = useState('')
   const [registeredEmail, setRegisteredEmail] = useState('')
@@ -142,6 +151,7 @@ export default function LoginPage() {
 
   const handleSwitchMode = (nextMode) => {
     setMode(nextMode)
+    setUsernameError('')
     if (nextMode === 'register') {
       setUnconfirmedEmail('')
     } else {
@@ -175,6 +185,24 @@ export default function LoginPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+
+    let normalizedUsername = ''
+    if (mode === 'register') {
+      if (!fullName.trim()) {
+        toast.error('Nama lengkap wajib diisi.')
+        return
+      }
+      const usernameCheck = validateUsername(username, { required: true })
+      if (!usernameCheck.valid) {
+        setUsernameError(usernameCheck.error)
+        toast.error(usernameCheck.error)
+        return
+      }
+      normalizedUsername = usernameCheck.value
+      setUsername(normalizedUsername)
+      setUsernameError('')
+    }
+
     setSubmitting(true)
     setUnconfirmedEmail('')
     try {
@@ -183,7 +211,12 @@ export default function LoginPage() {
         toast.success('Selamat datang kembali di Solace & Chapter Club!')
         navigate(redirectTo, { replace: true })
       } else {
-        const res = await signUpWithEmail({ email, password, fullName, username })
+        const res = await signUpWithEmail({
+          email,
+          password,
+          fullName: fullName.trim(),
+          username: normalizedUsername,
+        })
         if (res.session) {
           toast.success('Akun berhasil dibuat. Selamat bergabung!')
           navigate(redirectTo, { replace: true })
@@ -364,12 +397,52 @@ export default function LoginPage() {
                         id="auth-username"
                         type="text"
                         required
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
                         value={username}
-                        onChange={(e) => setUsername(e.target.value.replace(/\s+/g, ''))}
+                        onChange={(e) => {
+                          const nextValue = e.target.value
+                            .replace(/\s+/g, '')
+                            .toLowerCase()
+                          setUsername(nextValue)
+                          if (usernameError) {
+                            const check = validateUsername(nextValue, {
+                              required: true,
+                            })
+                            setUsernameError(check.valid ? '' : check.error)
+                          }
+                        }}
+                        aria-invalid={Boolean(usernameError)}
+                        aria-describedby={
+                          usernameError
+                            ? 'auth-username-error'
+                            : 'auth-username-hint'
+                        }
                         placeholder="nadiabaca"
-                        className="w-full rounded-md border border-[#1F2A5F]/20 bg-white py-2.5 pl-9 pr-3.5 text-sm text-[#1F2A5F] placeholder:text-[#1F2A5F]/40 focus:border-[#6396D8] focus:ring-2 focus:ring-[#6396D8]/25 focus:outline-none"
+                        className={`w-full rounded-md border bg-white py-2.5 pl-9 pr-3.5 text-sm text-[#1F2A5F] placeholder:text-[#1F2A5F]/40 focus:ring-2 focus:outline-none ${
+                          usernameError
+                            ? 'border-[#9E2A3B] focus:border-[#9E2A3B] focus:ring-[#9E2A3B]/20'
+                            : 'border-[#1F2A5F]/20 focus:border-[#6396D8] focus:ring-[#6396D8]/25'
+                        }`}
                       />
                     </div>
+                    {usernameError ? (
+                      <p
+                        id="auth-username-error"
+                        role="alert"
+                        className="mt-1 text-xs text-[#9E2A3B]"
+                      >
+                        {usernameError}
+                      </p>
+                    ) : (
+                      <p
+                        id="auth-username-hint"
+                        className="mt-1 text-[11px] text-[#1F2A5F]/60"
+                      >
+                        Gunakan 3–30 karakter: huruf kecil, angka, atau underscore (_).
+                      </p>
+                    )}
                   </div>
                 </>
               )}

@@ -36,6 +36,7 @@ import {
   READING_STATUS_LABELS,
   READING_STATUS_SHORT,
   ROLE_LABELS,
+  validateUsername,
 } from '../utils/format'
 
 const SHELF_TABS = [
@@ -68,6 +69,7 @@ export default function ProfilePage() {
 
   const [fullName, setFullName] = useState('')
   const [username, setUsername] = useState('')
+  const [usernameError, setUsernameError] = useState('')
   const [substackUrl, setSubstackUrl] = useState('')
   const [savingProfile, setSavingProfile] = useState(false)
   const [uploadingAvatar, setUploadingAvatar] = useState(false)
@@ -95,6 +97,7 @@ export default function ProfilePage() {
     if (profile) {
       setFullName(profile.full_name || '')
       setUsername(profile.username || '')
+      setUsernameError('')
       setSubstackUrl(profile.substack_url || '')
     }
   }, [profile])
@@ -135,11 +138,21 @@ export default function ProfilePage() {
   const handleSaveProfile = async (e) => {
     e.preventDefault()
     if (!user) return
+
+    const usernameCheck = validateUsername(username, { required: false })
+    if (!usernameCheck.valid) {
+      setUsernameError(usernameCheck.error)
+      toast.error(usernameCheck.error)
+      return
+    }
+    setUsername(usernameCheck.value || '')
+    setUsernameError('')
+
     setSavingProfile(true)
     try {
       await updateOwnProfile(user.id, {
         full_name: fullName,
-        username,
+        username: usernameCheck.value,
         substack_url: substackUrl,
       })
       await refreshProfile()
@@ -470,11 +483,51 @@ export default function ProfilePage() {
                 <input
                   id="profile-username"
                   type="text"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   value={username}
-                  onChange={(e) => setUsername(e.target.value.replace(/\s+/g, ''))}
+                  onChange={(e) => {
+                    const nextValue = e.target.value
+                      .replace(/\s+/g, '')
+                      .toLowerCase()
+                    setUsername(nextValue)
+                    if (usernameError) {
+                      const check = validateUsername(nextValue, {
+                        required: false,
+                      })
+                      setUsernameError(check.valid ? '' : check.error)
+                    }
+                  }}
+                  aria-invalid={Boolean(usernameError)}
+                  aria-describedby={
+                    usernameError
+                      ? 'profile-username-error'
+                      : 'profile-username-hint'
+                  }
                   placeholder="username_kamu"
-                  className="mt-1 w-full rounded-md border border-[#1F2A5F]/20 bg-white px-3 py-2 text-sm text-[#1F2A5F] placeholder:text-[#1F2A5F]/40 focus:border-[#6396D8] focus:ring-2 focus:ring-[#6396D8]/25 focus:outline-none"
+                  className={`mt-1 w-full rounded-md border bg-white px-3 py-2 text-sm text-[#1F2A5F] placeholder:text-[#1F2A5F]/40 focus:ring-2 focus:outline-none ${
+                    usernameError
+                      ? 'border-[#9E2A3B] focus:border-[#9E2A3B] focus:ring-[#9E2A3B]/20'
+                      : 'border-[#1F2A5F]/20 focus:border-[#6396D8] focus:ring-[#6396D8]/25'
+                  }`}
                 />
+                {usernameError ? (
+                  <p
+                    id="profile-username-error"
+                    role="alert"
+                    className="mt-1 text-xs text-[#9E2A3B]"
+                  >
+                    {usernameError}
+                  </p>
+                ) : (
+                  <p
+                    id="profile-username-hint"
+                    className="mt-1 text-[11px] text-[#1F2A5F]/60"
+                  >
+                    Gunakan 3–30 karakter: huruf kecil, angka, atau underscore (_).
+                  </p>
+                )}
               </div>
 
               <div>

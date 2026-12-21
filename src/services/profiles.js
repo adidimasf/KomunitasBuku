@@ -1,5 +1,6 @@
 import { supabase, assertSupabaseConfigured } from '../lib/supabase'
 import { compressAvatarImage } from '../utils/image'
+import { validateUsername } from '../utils/format'
 
 export async function getProfileById(userId) {
   assertSupabaseConfigured()
@@ -42,6 +43,7 @@ export async function ensureProfile(user) {
     (user.email ? user.email.split('@')[0] : 'Anggota Baru')
 
   const baseUsername = (
+    metadata.username ||
     metadata.preferred_username ||
     metadata.user_name ||
     (user.email ? user.email.split('@')[0] : 'pembaca')
@@ -77,7 +79,11 @@ export async function ensureProfile(user) {
 export async function updateOwnProfile(userId, { full_name, username, substack_url }) {
   assertSupabaseConfigured()
   const cleanSubstack = substack_url?.trim() || null
-  const cleanUsername = username?.trim().toLowerCase() || null
+  const usernameCheck = validateUsername(username, { required: false })
+  if (!usernameCheck.valid) {
+    throw new Error(usernameCheck.error)
+  }
+  const cleanUsername = usernameCheck.value
 
   const { data, error } = await supabase
     .from('profiles')

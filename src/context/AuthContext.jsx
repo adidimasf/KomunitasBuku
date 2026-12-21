@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { supabase, isSupabaseConfigured, assertSupabaseConfigured } from '../lib/supabase'
 import { ensureProfile, getProfileById } from '../services/profiles'
+import { validateUsername } from '../utils/format'
 
 const AuthContext = createContext(null)
 
@@ -107,13 +108,23 @@ export function AuthProvider({ children }) {
 
   const signUpWithEmail = async ({ email, password, fullName, username }) => {
     assertSupabaseConfigured()
+    const usernameCheck = validateUsername(username, { required: true })
+    if (!usernameCheck.valid) {
+      const validationError = new Error(usernameCheck.error)
+      validationError.code = 'invalid_username'
+      throw validationError
+    }
+
+    const cleanFullName = fullName?.trim() || ''
+    const cleanUsername = usernameCheck.value
+
     const { data, error } = await supabase.auth.signUp({
       email: email.trim(),
       password,
       options: {
         data: {
-          full_name: fullName?.trim() || '',
-          preferred_username: username?.trim().toLowerCase() || '',
+          full_name: cleanFullName,
+          username: cleanUsername,
         },
       },
     })
