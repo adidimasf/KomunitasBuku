@@ -132,7 +132,7 @@ export default function MemberProfilePage() {
           description={`Profil dengan username @${username} tidak ditemukan atau belum tersedia.`}
           action={
             <Link
-              to="/"
+              to="/beranda"
               className="rounded-md bg-[#1F2A5F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#161F47]"
             >
               Kembali ke Beranda
@@ -149,7 +149,7 @@ export default function MemberProfilePage() {
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
       <Link
-        to="/"
+        to="/beranda"
         className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#1F2A5F]/75 hover:text-[#6396D8] transition-colors"
       >
         <ArrowLeft className="h-3.5 w-3.5" />

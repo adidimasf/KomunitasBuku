@@ -211,7 +211,7 @@ export default function LoginPage() {
     <div className="min-h-screen bg-[#F6EED8] px-4 py-10 sm:py-16">
       <div className="mx-auto max-w-md">
         <Link
-          to="/"
+          to="/beranda"
           className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#1F2A5F]/75 hover:text-[#6396D8] transition-colors"
         >
           <ArrowLeft className="h-3.5 w-3.5" />

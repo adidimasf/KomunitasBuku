@@ -13,6 +13,12 @@ import {
   ExternalLink,
   ShieldCheck,
   X,
+  Link2,
+  ArrowUp,
+  ArrowDown,
+  Eye,
+  EyeOff,
+  Sparkles,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
@@ -21,6 +27,18 @@ import { deleteReview, getRecentReviews } from '../services/reviews'
 import { createEvent, deleteEvent, getAllEvents, updateEvent } from '../services/events'
 import { getEventRsvpsMap } from '../services/eventRsvps'
 import { getAllProfiles, updateUserRole } from '../services/profiles'
+import {
+  createLink,
+  deleteLink,
+  getAllLinks,
+  reorderLinks,
+  updateLink,
+} from '../services/links'
+import {
+  getLinkIcon,
+  isInternalLinkUrl,
+  LINK_ICON_OPTIONS,
+} from '../utils/linkIcons'
 import Avatar from '../components/Avatar'
 import BookFormModal from '../components/BookFormModal'
 import StarRating from '../components/StarRating'
@@ -45,6 +63,15 @@ const EMPTY_EVENT_FORM = {
   registration_url: '',
 }
 
+const EMPTY_LINK_FORM = {
+  title: '',
+  subtitle: '',
+  url: '',
+  icon: 'link',
+  is_highlighted: false,
+  is_active: true,
+}
+
 export default function AdminPage() {
   const { user, isAdmin, role, isSupabaseConfigured } = useAuth()
   const toast = useToast()
@@ -58,6 +85,7 @@ export default function AdminPage() {
   const [events, setEvents] = useState([])
   const [eventRsvps, setEventRsvps] = useState({})
   const [profiles, setProfiles] = useState([])
+  const [links, setLinks] = useState([])
 
   // Search filter for books
   const [bookSearch, setBookSearch] = useState('')
@@ -72,6 +100,13 @@ export default function AdminPage() {
   const [eventForm, setEventForm] = useState(EMPTY_EVENT_FORM)
   const [savingEvent, setSavingEvent] = useState(false)
 
+  // Link modal/form
+  const [linkModalOpen, setLinkModalOpen] = useState(false)
+  const [editingLink, setEditingLink] = useState(null)
+  const [linkForm, setLinkForm] = useState(EMPTY_LINK_FORM)
+  const [savingLink, setSavingLink] = useState(false)
+  const [reorderingLinks, setReorderingLinks] = useState(false)
+
   // Busy indicator for inline actions
   const [busyId, setBusyId] = useState(null)
 
@@ -82,7 +117,15 @@ export default function AdminPage() {
     }
     setLoading(true)
     try {
-      const tasks = [getBooks(), getRecentReviews(40), getAllEvents()]
+      const tasks = [
+        getBooks(),
+        getRecentReviews(40),
+        getAllEvents(),
+        getAllLinks().catch((err) => {
+          toast.error(err.message || 'Gagal memuat daftar tautan komunitas.')
+          return []
+        }),
+      ]
       if (isAdmin) {
         tasks.push(getAllProfiles())
       }
@@ -91,8 +134,9 @@ export default function AdminPage() {
       setBooks(results[0] || [])
       setReviews(results[1] || [])
       setEvents(eventsList)
+      setLinks(results[3] || [])
       if (isAdmin) {
-        setProfiles(results[3] || [])
+        setProfiles(results[4] || [])
       }
       if (eventsList.length > 0) {
         try {
@@ -253,6 +297,133 @@ export default function AdminPage() {
     }
   }
 
+  // Community Link actions (Admin & Moderator)
+  const openCreateLink = () => {
+    setEditingLink(null)
+    setLinkForm(EMPTY_LINK_FORM)
+    setLinkModalOpen(true)
+  }
+
+  const openEditLink = (item) => {
+    setEditingLink(item)
+    setLinkForm({
+      title: item.title || '',
+      subtitle: item.subtitle || '',
+      url: item.url || '',
+      icon: item.icon || 'link',
+      is_highlighted: Boolean(item.is_highlighted),
+      is_active: item.is_active !== undefined ? Boolean(item.is_active) : true,
+    })
+    setLinkModalOpen(true)
+  }
+
+  const handleSaveLink = async (e) => {
+    e.preventDefault()
+    if (!linkForm.title.trim() || !linkForm.url.trim()) {
+      toast.error('Judul dan URL tautan wajib diisi.')
+      return
+    }
+
+    setSavingLink(true)
+    try {
+      const payload = {
+        title: linkForm.title,
+        subtitle: linkForm.subtitle,
+        url: linkForm.url,
+        icon: linkForm.icon || 'link',
+        is_highlighted: Boolean(linkForm.is_highlighted),
+        is_active: Boolean(linkForm.is_active),
+      }
+
+      if (editingLink) {
+        const updated = await updateLink(editingLink.id, payload)
+        setLinks((prev) =>
+          prev
+            .map((item) => (item.id === updated.id ? updated : item))
+            .sort((a, b) => a.sort_order - b.sort_order)
+        )
+        toast.success('Tautan berhasil diperbarui.')
+      } else {
+        const nextSortOrder =
+          links.length > 0
+            ? Math.max(...links.map((item) => Number(item.sort_order) || 0)) + 1
+            : 0
+        const created = await createLink({
+          ...payload,
+          sort_order: nextSortOrder,
+        })
+        setLinks((prev) =>
+          [...prev, created].sort((a, b) => a.sort_order - b.sort_order)
+        )
+        toast.success('Tautan baru berhasil ditambahkan.')
+      }
+      setLinkModalOpen(false)
+    } catch (err) {
+      toast.error(err.message || 'Gagal menyimpan tautan.')
+    } finally {
+      setSavingLink(false)
+    }
+  }
+
+  const handleToggleLinkActive = async (item) => {
+    setBusyId(item.id)
+    try {
+      const updated = await updateLink(item.id, { is_active: !item.is_active })
+      setLinks((prev) => prev.map((l) => (l.id === updated.id ? updated : l)))
+      toast.success(
+        updated.is_active
+          ? `Tautan “${updated.title}” diaktifkan.`
+          : `Tautan “${updated.title}” disembunyikan.`
+      )
+    } catch (err) {
+      toast.error(err.message || 'Gagal mengubah status tautan.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const handleMoveLink = async (index, direction) => {
+    const targetIndex = index + direction
+    if (targetIndex < 0 || targetIndex >= links.length) return
+
+    const previousLinks = links
+    const nextLinks = [...links]
+    const [moved] = nextLinks.splice(index, 1)
+    nextLinks.splice(targetIndex, 0, moved)
+
+    const reindexed = nextLinks.map((item, idx) => ({
+      ...item,
+      sort_order: idx,
+    }))
+
+    setLinks(reindexed)
+    setReorderingLinks(true)
+    try {
+      const saved = await reorderLinks(reindexed)
+      setLinks(saved)
+      toast.success('Urutan tautan berhasil diperbarui.')
+    } catch (err) {
+      setLinks(previousLinks)
+      toast.error(err.message || 'Gagal mengubah urutan tautan.')
+    } finally {
+      setReorderingLinks(false)
+    }
+  }
+
+  const handleDeleteLink = async (item) => {
+    if (!window.confirm(`Hapus tautan “${item.title}” dari halaman link?`)) return
+    setBusyId(item.id)
+    try {
+      await deleteLink(item.id)
+      setLinks((prev) => prev.filter((l) => l.id !== item.id))
+      toast.success(`Tautan “${item.title}” berhasil dihapus.`)
+    } catch (err) {
+      toast.error(err.message || 'Gagal menghapus tautan.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   // Member role actions (Admin only)
   const handleRoleChange = async (member, nextRole) => {
     if (member.role === nextRole) return
@@ -290,6 +461,7 @@ export default function AdminPage() {
       count: events.length,
       icon: Calendar,
     },
+    { key: 'links', label: 'Kelola Tautan', count: links.length, icon: Link2 },
     ...(isAdmin
       ? [{ key: 'members', label: 'Kelola Anggota', count: profiles.length, icon: Users }]
       : []),
@@ -329,6 +501,26 @@ export default function AdminPage() {
               <span className="font-display font-normal">Lembar Berkelana</span>
             </span>
           </button>
+        )}
+
+        {activeTab === 'links' && (
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            <Link
+              to="/"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#1F2A5F]/20 bg-[#FFFDF8] px-3.5 py-2.5 text-xs font-semibold text-[#1F2A5F] hover:border-[#6396D8] hover:text-[#6396D8] transition-colors"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              Lihat Halaman Link
+            </Link>
+            <button
+              type="button"
+              onClick={openCreateLink}
+              className="inline-flex items-center gap-2 rounded-md bg-[#1F2A5F] px-4 py-2.5 text-xs font-semibold tracking-wide text-white hover:bg-[#161F47] cursor-pointer"
+            >
+              <Plus className="h-4 w-4 text-[#FECD71]" />
+              Tambah Tautan
+            </button>
+          </div>
         )}
       </div>
 
@@ -626,7 +818,177 @@ export default function AdminPage() {
               </div>
             )}
 
-            {/* TAB 4: KELOLA ANGGOTA (KHUSUS ADMIN) */}
+            {/* TAB 4: KELOLA TAUTAN (ADMIN & MODERATOR) */}
+            {activeTab === 'links' && (
+              <div>
+                {links.length === 0 ? (
+                  <EmptyState
+                    icon={Link2}
+                    title="Belum ada tautan cepat"
+                    description="Tambahkan tombol tautan untuk tampil di halaman depan (/) Solace & Chapter Club — bisa berupa link eksternal maupun path internal seperti /beranda atau /books."
+                    action={
+                      <button
+                        type="button"
+                        onClick={openCreateLink}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-[#1F2A5F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#161F47] cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5 text-[#FECD71]" />
+                        Tambah Tautan Pertama
+                      </button>
+                    }
+                  />
+                ) : (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#1F2A5F]/70">
+                      <p>
+                        Menampilkan {links.filter((l) => l.is_active).length} aktif dari{' '}
+                        {links.length} total tautan.
+                      </p>
+                      <p>Urutan di bawah ini sesuai dengan tampilan di halaman depan (/).</p>
+                    </div>
+
+                    {links.map((item, index) => {
+                      const Icon = getLinkIcon(item.icon)
+                      const isInternal = isInternalLinkUrl(item.url)
+                      const isBusy = busyId === item.id || reorderingLinks
+
+                      return (
+                        <article
+                          key={item.id}
+                          className={`zine-card flex flex-col justify-between gap-4 rounded-md p-4 transition-opacity sm:flex-row sm:items-center ${
+                            item.is_active ? '' : 'opacity-70'
+                          }`}
+                        >
+                          <div className="flex min-w-0 flex-1 items-start gap-3.5">
+                            <div className="flex flex-col items-center gap-1 pt-0.5">
+                              <span className="text-[10px] font-bold text-[#1F2A5F]/50">
+                                #{index + 1}
+                              </span>
+                              <div
+                                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-md border ${
+                                  item.is_highlighted
+                                    ? 'border-[#1F2A5F]/20 bg-[#FECD71] text-[#1F2A5F]'
+                                    : 'border-[#1F2A5F]/15 bg-[#6396D8]/14 text-[#1F2A5F]'
+                                }`}
+                              >
+                                <Icon className="h-5 w-5" />
+                              </div>
+                            </div>
+
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <h3 className="text-sm font-bold text-[#1F2A5F]">{item.title}</h3>
+                                {item.is_highlighted && (
+                                  <span className="inline-flex items-center gap-1 rounded-sm bg-[#FECD71] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#1F2A5F]">
+                                    <Sparkles className="h-2.5 w-2.5" />
+                                    Sorot
+                                  </span>
+                                )}
+                                <span
+                                  className={`rounded-sm px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                                    item.is_active
+                                      ? 'bg-[#6396D8]/20 text-[#1F2A5F]'
+                                      : 'bg-[#1F2A5F]/10 text-[#1F2A5F]/65'
+                                  }`}
+                                >
+                                  {item.is_active ? 'Aktif' : 'Nonaktif'}
+                                </span>
+                                <span className="rounded-sm bg-[#7A5C9C]/12 px-2 py-0.5 text-[10px] font-semibold text-[#7A5C9C]">
+                                  {isInternal ? 'Internal' : 'Eksternal'}
+                                </span>
+                              </div>
+
+                              {item.subtitle && (
+                                <p className="mt-0.5 text-xs text-[#1F2A5F]/75">{item.subtitle}</p>
+                              )}
+
+                              <p className="mt-1 truncate font-mono text-[11px] text-[#1F2A5F]/60">
+                                {item.url}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
+                            {/* Reorder Up/Down */}
+                            <div className="inline-flex items-center rounded-md border border-[#1F2A5F]/15 bg-white">
+                              <button
+                                type="button"
+                                disabled={index === 0 || isBusy}
+                                onClick={() => handleMoveLink(index, -1)}
+                                className="rounded-l-md p-1.5 text-[#1F2A5F] hover:bg-[#F6EED8] disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
+                                title="Naikkan urutan"
+                                aria-label={`Naikkan urutan ${item.title}`}
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={index === links.length - 1 || isBusy}
+                                onClick={() => handleMoveLink(index, 1)}
+                                className="rounded-r-md border-l border-[#1F2A5F]/15 p-1.5 text-[#1F2A5F] hover:bg-[#F6EED8] disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
+                                title="Turunkan urutan"
+                                aria-label={`Turunkan urutan ${item.title}`}
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+
+                            {/* Toggle Active */}
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleToggleLinkActive(item)}
+                              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                                item.is_active
+                                  ? 'border-[#6396D8]/50 bg-[#6396D8]/12 text-[#1F2A5F] hover:bg-[#6396D8]/20'
+                                  : 'border-[#1F2A5F]/20 bg-white text-[#1F2A5F]/75 hover:border-[#6396D8] hover:text-[#1F2A5F]'
+                              }`}
+                              title={item.is_active ? 'Nonaktifkan tautan' : 'Aktifkan tautan'}
+                            >
+                              {item.is_active ? (
+                                <>
+                                  <Eye className="h-3.5 w-3.5" />
+                                  Aktif
+                                </>
+                              ) : (
+                                <>
+                                  <EyeOff className="h-3.5 w-3.5" />
+                                  Nonaktif
+                                </>
+                              )}
+                            </button>
+
+                            {/* Edit */}
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => openEditLink(item)}
+                              className="inline-flex items-center gap-1 rounded-md border border-[#1F2A5F]/20 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1F2A5F] hover:border-[#6396D8] hover:text-[#6396D8] cursor-pointer disabled:opacity-50"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              Edit
+                            </button>
+
+                            {/* Delete */}
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleDeleteLink(item)}
+                              className="inline-flex items-center gap-1 rounded-md border border-[#9E2A3B]/25 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#9E2A3B] hover:border-[#9E2A3B] hover:bg-[#9E2A3B]/5 cursor-pointer disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Hapus
+                            </button>
+                          </div>
+                        </article>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 5: KELOLA ANGGOTA (KHUSUS ADMIN) */}
             {activeTab === 'members' && isAdmin && (
               <div>
                 {profiles.length === 0 ? (
@@ -724,6 +1086,201 @@ export default function AdminPage() {
         initialData={editingBook}
         submitting={savingBook}
       />
+
+      {/* Link Form Modal */}
+      {linkModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F2A5F]/50 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-md border border-[#1F2A5F]/20 bg-[#FFFDF8] shadow-xl">
+            <div className="flex items-center justify-between border-b border-[#1F2A5F]/15 px-5 py-4">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#7A5C9C]">
+                  Halaman Tautan Cepat (/)
+                </p>
+                <h2 className="mt-0.5 font-display text-lg text-[#1F2A5F]">
+                  {editingLink ? 'Sunting Tautan Komunitas' : 'Tambah Tautan Baru'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLinkModalOpen(false)}
+                className="rounded-md p-1.5 text-[#1F2A5F]/70 hover:bg-[#1F2A5F]/10 cursor-pointer"
+                aria-label="Tutup modal"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveLink} className="space-y-4 p-5">
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#1F2A5F]/80">
+                  Judul Tautan *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={linkForm.title}
+                  onChange={(e) => setLinkForm((f) => ({ ...f, title: e.target.value }))}
+                  placeholder="Contoh: Jelajahi Katalog Buku Komunitas"
+                  className="mt-1.5 w-full rounded-md border border-[#1F2A5F]/20 bg-white px-3.5 py-2 text-sm text-[#1F2A5F] placeholder:text-[#1F2A5F]/40 focus:border-[#6396D8] focus:ring-2 focus:ring-[#6396D8]/25 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#1F2A5F]/80">
+                  Subjudul (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={linkForm.subtitle}
+                  onChange={(e) => setLinkForm((f) => ({ ...f, subtitle: e.target.value }))}
+                  placeholder="Contoh: Lihat rekomendasi bacaan & ulasan anggota"
+                  className="mt-1.5 w-full rounded-md border border-[#1F2A5F]/20 bg-white px-3.5 py-2 text-sm text-[#1F2A5F] placeholder:text-[#1F2A5F]/40 focus:border-[#6396D8] focus:ring-2 focus:ring-[#6396D8]/25 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#1F2A5F]/80">
+                  URL / Path Tujuan *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={linkForm.url}
+                  onChange={(e) => setLinkForm((f) => ({ ...f, url: e.target.value }))}
+                  placeholder="https://... atau /beranda atau /books"
+                  className="mt-1.5 w-full rounded-md border border-[#1F2A5F]/20 bg-white px-3.5 py-2 text-sm text-[#1F2A5F] placeholder:text-[#1F2A5F]/40 focus:border-[#6396D8] focus:ring-2 focus:ring-[#6396D8]/25 focus:outline-none"
+                />
+                <p className="mt-1 text-[11px] leading-relaxed text-[#1F2A5F]/65">
+                  Bisa isi URL luar (seperti{' '}
+                  <code className="rounded bg-[#F6EED8] px-1 py-0.5 font-mono">https://...</code>{' '}
+                  atau{' '}
+                  <code className="rounded bg-[#F6EED8] px-1 py-0.5 font-mono">mailto:...</code>)
+                  maupun path internal seperti{' '}
+                  <code className="rounded bg-[#F6EED8] px-1 py-0.5 font-mono">/beranda</code> dan{' '}
+                  <code className="rounded bg-[#F6EED8] px-1 py-0.5 font-mono">/books</code>.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#1F2A5F]/80">
+                  Pilihan Ikon
+                </label>
+                <select
+                  value={linkForm.icon}
+                  onChange={(e) => setLinkForm((f) => ({ ...f, icon: e.target.value }))}
+                  className="mt-1.5 w-full rounded-md border border-[#1F2A5F]/20 bg-white px-3 py-2 text-sm text-[#1F2A5F] focus:border-[#6396D8] focus:ring-2 focus:ring-[#6396D8]/25 focus:outline-none cursor-pointer"
+                >
+                  {LINK_ICON_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-2.5 rounded-md border border-[#1F2A5F]/12 bg-[#F6EED8]/60 p-3.5">
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={linkForm.is_highlighted}
+                    onChange={(e) =>
+                      setLinkForm((f) => ({ ...f, is_highlighted: e.target.checked }))
+                    }
+                    className="mt-0.5 h-4 w-4 rounded border-[#1F2A5F]/30 accent-[#1F2A5F] cursor-pointer"
+                  />
+                  <span className="text-xs leading-snug text-[#1F2A5F]">
+                    <strong className="font-semibold">Sorot tombol (kuning)</strong>
+                    <span className="block text-[11px] text-[#1F2A5F]/70">
+                      Tampilkan tombol dengan latar Light Mustard (#FECD71) agar lebih menonjol.
+                    </span>
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={linkForm.is_active}
+                    onChange={(e) => setLinkForm((f) => ({ ...f, is_active: e.target.checked }))}
+                    className="mt-0.5 h-4 w-4 rounded border-[#1F2A5F]/30 accent-[#1F2A5F] cursor-pointer"
+                  />
+                  <span className="text-xs leading-snug text-[#1F2A5F]">
+                    <strong className="font-semibold">Aktif / Tampilkan</strong>
+                    <span className="block text-[11px] text-[#1F2A5F]/70">
+                      Jika dinonaktifkan, tautan tetap tersimpan di panel ini namun tidak tampil di
+                      halaman depan.
+                    </span>
+                  </span>
+                </label>
+              </div>
+
+              {/* Mini Preview */}
+              {(() => {
+                const PreviewIcon = getLinkIcon(linkForm.icon)
+                return (
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#1F2A5F]/65">
+                      Pratinjau Tombol
+                    </p>
+                    <div
+                      className={`mt-1.5 flex items-center gap-3 rounded-xl border px-3.5 py-2.5 ${
+                        linkForm.is_highlighted
+                          ? 'border-[#1F2A5F]/20 bg-[#FECD71] text-[#1F2A5F]'
+                          : 'border-[#1F2A5F]/15 bg-white text-[#1F2A5F]'
+                      }`}
+                    >
+                      <span
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                          linkForm.is_highlighted
+                            ? 'bg-[#1F2A5F]/12 text-[#1F2A5F]'
+                            : 'bg-[#6396D8]/14 text-[#1F2A5F]'
+                        }`}
+                      >
+                        <PreviewIcon className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-[#1F2A5F]">
+                          {linkForm.title.trim() || 'Judul Tautan'}
+                        </p>
+                        {linkForm.subtitle.trim() && (
+                          <p className="truncate text-xs text-[#1F2A5F]/75">
+                            {linkForm.subtitle.trim()}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )
+              })()}
+
+              <div className="flex items-center justify-end gap-2.5 border-t border-[#1F2A5F]/15 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setLinkModalOpen(false)}
+                  disabled={savingLink}
+                  className="rounded-md border border-[#1F2A5F]/20 px-4 py-2 text-sm font-medium text-[#1F2A5F] hover:bg-[#1F2A5F]/5 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingLink}
+                  className="rounded-md bg-[#1F2A5F] px-5 py-2 text-sm font-semibold text-white hover:bg-[#161F47] cursor-pointer disabled:opacity-60"
+                >
+                  {savingLink
+                    ? 'Menyimpan...'
+                    : editingLink
+                      ? 'Simpan Perubahan'
+                      : 'Tambahkan Tautan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Event Form Modal */}
       {eventModalOpen && (

@@ -3,6 +3,7 @@ import { AuthProvider } from './context/AuthContext'
 import { ToastProvider } from './context/ToastContext'
 import Layout from './components/Layout'
 import { RequireAuth, RequireModerator } from './components/ProtectedRoute'
+import LinksPage from './pages/LinksPage'
 import HomePage from './pages/HomePage'
 import BooksPage from './pages/BooksPage'
 import BookDetailPage from './pages/BookDetailPage'
@@ -17,9 +18,10 @@ export default function App() {
       <ToastProvider>
         <AuthProvider>
           <Routes>
+            <Route path="/" element={<LinksPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route element={<Layout />}>
-              <Route path="/" element={<HomePage />} />
+              <Route path="/beranda" element={<HomePage />} />
               <Route path="/books" element={<BooksPage />} />
               <Route path="/books/:id" element={<BookDetailPage />} />
               <Route path="/member/:username" element={<MemberProfilePage />} />
@@ -39,8 +41,8 @@ export default function App() {
                   </RequireModerator>
                 }
               />
-              <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </AuthProvider>
       </ToastProvider>

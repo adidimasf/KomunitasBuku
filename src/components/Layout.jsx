@@ -9,6 +9,7 @@ import {
   LogOut,
   LogIn,
   AlertTriangle,
+  Link2,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
@@ -30,7 +31,7 @@ export default function Layout() {
       await signOut()
       setMobileMenuOpen(false)
       toast.info('Kamu telah keluar dari akun.')
-      navigate('/')
+      navigate('/beranda')
     } catch (err) {
       toast.error(err.message || 'Gagal keluar dari akun.')
     }
@@ -83,7 +84,7 @@ export default function Layout() {
       <header className="sticky top-0 z-40 border-b border-[#1F2A5F]/15 bg-[#F6EED8]/95 backdrop-blur-sm">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
           <Link
-            to="/"
+            to="/beranda"
             className="flex items-center gap-3 group"
             onClick={() => setMobileMenuOpen(false)}
           >
@@ -96,7 +97,7 @@ export default function Layout() {
 
           {/* Desktop Navigation */}
           <nav className="hidden items-center gap-7 md:flex" aria-label="Navigasi utama">
-            <NavLink to="/" end className={navLinkClass}>
+            <NavLink to="/beranda" end className={navLinkClass}>
               Beranda
             </NavLink>
             <NavLink to="/books" className={navLinkClass}>
@@ -115,6 +116,14 @@ export default function Layout() {
                 </span>
               </NavLink>
             )}
+            <NavLink
+              to="/"
+              end
+              className="inline-flex items-center gap-1 rounded-full border border-[#1F2A5F]/15 bg-[#FFFDF8] px-2.5 py-1 text-xs font-medium text-[#1F2A5F]/80 hover:border-[#6396D8] hover:text-[#6396D8] transition-colors"
+            >
+              <Link2 className="h-3 w-3 text-[#6396D8]" />
+              Halaman Link
+            </NavLink>
           </nav>
 
           {/* Desktop Auth Controls */}
@@ -176,7 +185,7 @@ export default function Layout() {
           <div className="border-t border-[#1F2A5F]/15 bg-[#FFFDF8] px-4 py-4 md:hidden">
             <nav className="flex flex-col gap-1">
               <NavLink
-                to="/"
+                to="/beranda"
                 end
                 className={mobileLinkClass}
                 onClick={() => setMobileMenuOpen(false)}
@@ -211,6 +220,15 @@ export default function Layout() {
                   Panel Moderasi
                 </NavLink>
               )}
+              <NavLink
+                to="/"
+                end
+                className={mobileLinkClass}
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                <Link2 className="h-4 w-4 text-[#6396D8]" />
+                Halaman Link
+              </NavLink>
             </nav>
 
             <div className="mt-4 border-t border-[#1F2A5F]/15 pt-3">
@@ -259,7 +277,7 @@ export default function Layout() {
         <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
           <div className="grid gap-8 md:grid-cols-12">
             <div className="md:col-span-6">
-              <Link to="/" className="inline-block">
+              <Link to="/beranda" className="inline-block">
                 <img
                   src="/logo.png"
                   alt="Solace & Chapter Club"
@@ -285,8 +303,13 @@ export default function Layout() {
               </h3>
               <ul className="mt-3 space-y-2 text-sm text-[#1F2A5F]/80">
                 <li>
-                  <Link to="/" className="hover:text-[#6396D8] transition-colors">
+                  <Link to="/beranda" className="hover:text-[#6396D8] transition-colors">
                     Beranda
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/" className="hover:text-[#6396D8] transition-colors">
+                    Halaman Link
                   </Link>
                 </li>
                 <li>

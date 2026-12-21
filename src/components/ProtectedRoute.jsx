@@ -30,7 +30,7 @@ export function RequireModerator({ children }) {
   }
 
   if (!canModerate) {
-    return <Navigate to="/" replace />
+    return <Navigate to="/beranda" replace />
   }
 
   return children
